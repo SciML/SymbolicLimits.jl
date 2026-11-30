@@ -20,7 +20,7 @@ is pretty good and the assumptions typically all hold.
 
 The `limit` function is the whole of the public API of this package.
 
-`limit(expr, var, h[, side::Symbol])`
+`limit(expr, var, h[, side::Symbol]; gruntz = false)`
 
 Compute the limit of `expr` as `var` approaches `h` and return `(limit, assumptions)`. If
 all the `assumptions` are true, then the returned `limit` is correct.
@@ -29,6 +29,10 @@ all the `assumptions` are true, then the returned `limit` is correct.
 `:right`, or `:both`. If `side` is `:both` and the two sides do not align, an error is
 thrown. Side defaults to `:both` for finite `h`, `:left` for `h = Inf`, and `:right` for
 `h = -Inf`.
+
+`gruntz = true` opts in to [GruntzLimit.jl](https://github.com/jverzani/GruntzLimit.jl) (by
+jverzani and contributors) as a fallback when this package's algorithm does not produce a
+result. It requires `using GruntzLimit`. The default runs only this package's algorithm.
 
 ## Demo
 
