@@ -85,6 +85,12 @@ Compute the one-sided limit of `expr` as `x` approaches positive infinity.
 
 A tuple `(value, assumptions)`, where `assumptions` records the propositions used by the
 zero-equivalence heuristic.
+
+# Throws
+
+Among other errors, throws `ArgumentError` when the limit depends on whether a floating point
+series coefficient that cancels to rounding level is zero, and `OverflowError` when an exact
+series coefficient does not fit in an `Int128`.
 """
 function limit_inf(expr, x::BasicSymbolic)
     assumptions = Set{Any}()
