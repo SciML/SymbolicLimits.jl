@@ -903,10 +903,10 @@ function _log(x::BasicSymbolic, ω, h)
 end
 
 # `simplify` multiplies machine integers together, which wrap around silently: it reports e.g.
-# `(2x)^64` as zero. A "zero" verdict is therefore checked by evaluating the expression exactly
-# at a sample point. This returns `nothing` for expressions that cannot be evaluated exactly.
-# The evaluation is done here, because other number types inside SymbolicUtils' polynomial
-# arithmetic break it for some versions.
+# `(2x)^64` as zero. A "zero" verdict is therefore overturned for expressions that are certainly
+# not identically zero. Evaluate `expr` exactly at a sample point, or return `nothing` if that
+# is not possible. This is done here because other number types inside SymbolicUtils'
+# polynomial arithmetic break it for some versions.
 function exact_sample(expr, point)
     value = unwrap_const(expr)
     value isa Union{Integer, Rational} && return big(value) // 1
@@ -930,9 +930,20 @@ function exact_sample(expr, point)
     return op === exp && iszero(only(values)) ? big(1) // 1 : nothing
 end
 
-function has_nonzero_sample(expr)
-    value = exact_sample(expr, Dict{Any, Rational{BigInt}}())
-    return value !== nothing && !iszero(value)
+# Whether `expr` is certainly not identically zero
+function surely_nonzero(expr)
+    sample = exact_sample(expr, Dict{Any, Rational{BigInt}}())
+    sample === nothing || return !iszero(sample)
+    value = unwrap_const(expr)
+    value isa BasicSymbolic && iscall(value) || return false
+    op = operation(value)
+    args = arguments(value)
+    op === exp && return true
+    op === (*) && return all(surely_nonzero, args)
+    (op === (/) || op === (^)) && return surely_nonzero(first(args))
+    op === log || return false
+    inner = exact_sample(only(args), Dict{Any, Rational{BigInt}}())
+    return inner !== nothing && !isone(inner)
 end
 
 """
@@ -962,7 +973,7 @@ Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set
 """
 function zero_equivalence(expr, assumptions)
     res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true)) &&
-        !has_nonzero_sample(expr)
+        !surely_nonzero(expr)
     push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
     return res
 end

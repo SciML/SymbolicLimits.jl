@@ -73,6 +73,9 @@ end
     # 2^70 does not fit in an Int64
     @test value((2x - 2)^70 / (x - 1)^70, x, 1) == big(2)^70
     @test value((1024x - 1024)^7 / (x - 1)^7, x, 1) == big(2)^70
+    # the same with factors that cannot be evaluated exactly: 2^70 e and 2^70 log(2)
+    @test value(exp(x) * (2x - 2)^70 / (x - 1)^70, x, 1) ≈ 2.0^70 * exp(1)
+    @test value(log(x + 1) * (2x - 2)^70 / (x - 1)^70, x, 1) ≈ 2.0^70 * log(2)
     # 2^130 does not fit in an Int128, so this must throw rather than wrap around
     @test_throws OverflowError value((2x - 2)^130 / (x - 1)^130, x, 1)
     # products of these denominators do not fit in an Int64
