@@ -480,8 +480,9 @@ end
 
 # Series coefficients are computed exactly where the input allows it. Integer and rational
 # constants become `Int128` rationals (`BigInt` ones stay `BigInt`), whose arithmetic does not
-# round and throws on overflow. `narrow` undoes the widening on returned values. Unlike
-# `Rational{BigInt}`, these combine with `Float64` to give `Float64`.
+# round and throws on overflow. Unlike `Rational{BigInt}`, these combine with `Float64` to give
+# `Float64`. `narrow` undoes the widening on returned values, and before a number enters a
+# symbolic expression: SymbolicUtils' polynomial arithmetic fails on mixed integer types.
 exact(c) = c
 exact(c::Union{Integer, Rational}) = c // Int128(1)
 narrow(c) = c
@@ -490,7 +491,10 @@ function narrow(c::Rational)
     num, den = narrow(numerator(c)), narrow(denominator(c))
     return isone(den) ? num : num // den
 end
-divide(a, b) = a / b
+issymbolic(c) = unwrap_const(c) isa BasicSymbolic
+lower(c) = narrow(unwrap_const(c))
+mul(a, b) = issymbolic(a) || issymbolic(b) ? lower(a) * lower(b) : a * b
+divide(a, b) = issymbolic(a) || issymbolic(b) ? lower(a) / lower(b) : a / b
 divide(a::Integer, b::Integer) = exact(a) // b
 
 function exact_power(c, n)
@@ -563,6 +567,7 @@ The sum of `terms`.
 function sum_coefficients(terms, Field, assumptions)
     nonzero = Any[t for t in terms if !isknownzero(t)]
     isempty(nonzero) && return zero(Field)
+    any(issymbolic, nonzero) && map!(lower, nonzero, nonzero)
     total = sum(nonzero)
     value = unwrap_const(total)
     if value isa AbstractFloat && isfinite(value) && !iszero(value)
@@ -605,13 +610,13 @@ function series_composition_term(a, r, Field, assumptions; kmax = length(r))
             power = [
                 sum_coefficients(
                     Any[
-                        power[j] * r[m - j] for j in 1:(m - 1)
+                        mul(power[j], r[m - j]) for j in 1:(m - 1)
                             if !isknownzero(power[j]) && !isknownzero(r[m - j])
                     ], Field, assumptions
                 ) for m in 1:n
             ]
         end
-        isknownzero(power[n]) || push!(terms, a(k) * power[n])
+        isknownzero(power[n]) || push!(terms, mul(a(k), power[n]))
     end
     return sum_coefficients(terms, Field, assumptions)
 end
@@ -691,7 +696,9 @@ function get_series_term(
             sm = series_composition_term(
                 k -> k == 0 ? one(Field) : 1 // factorial(Int128(k)), r, Field, assumptions
             )
-            exponent == 0 ? sm * exp(get_series_term(arg, ω, h, 0, assumptions)) : sm
+            exponent == 0 || return sm
+            c0 = get_series_term(arg, ω, h, 0, assumptions)
+            mul(sm, exp(lower(c0)))
         elseif op == ^
             args = arguments(expr)
             @assert length(args) == 2
@@ -707,7 +714,7 @@ function get_series_term(
                 r = [get_series_term(base, ω, h, e + m, assumptions) for m in 1:n]
                 series_composition_term(
                     # both `Int128`: on Julia 1.10 mixed argument types give a `Float64`
-                    k -> narrow(binomial(Int128(p), Int128(k))) * exact_power(c0, p - k),
+                    k -> mul(narrow(binomial(Int128(p), Int128(k))), exact_power(c0, p - k)),
                     r, Field, assumptions;
                     kmax = p
                 )
@@ -731,7 +738,7 @@ function get_series_term(
         for j in exponent1:(i - exponent2)
             t1 = get_series_term(arg1, ω, h, j, assumptions)
             t2 = get_series_term(arg2, ω, h, i - j, assumptions)
-            push!(terms, t1 * t2)
+            push!(terms, mul(t1, t2))
         end
         sum_coefficients(terms, Field, assumptions)
     elseif isdiv(expr)
@@ -760,7 +767,7 @@ function get_series_term(
             inverse = series_composition_term(
                 k -> iseven(k) ? 1 : -1, r[1:(i + den_exponent - j)], Field, assumptions
             )
-            push!(terms, inverse * t_num)
+            push!(terms, mul(inverse, t_num))
         end
         divide(sum_coefficients(terms, Field, assumptions), den_leading_term)
     else
@@ -895,23 +902,37 @@ function _log(x::BasicSymbolic, ω, h)
     return log(x)
 end
 
-# `expand` multiplies integer constants together, and machine integers overflow silently: it
-# would report e.g. `(2x)^64` as zero. Widen them to `BigInt` before testing for zero.
-widen_integers(expr) = expr
-widen_integers(expr::Integer) = big(expr)
-widen_integers(expr::Rational) = big(numerator(expr)) // big(denominator(expr))
-function widen_integers(expr::BasicSymbolic)
+# `simplify` multiplies machine integers together, which wrap around silently: it reports e.g.
+# `(2x)^64` as zero. A "zero" verdict is therefore checked by evaluating the expression exactly
+# at a sample point. This returns `nothing` for expressions that cannot be evaluated exactly.
+# The evaluation is done here, because other number types inside SymbolicUtils' polynomial
+# arithmetic break it for some versions.
+function exact_sample(expr, point)
     value = unwrap_const(expr)
-    value isa BasicSymbolic || return widen_integers(value)
-    iscall(expr) || return expr
-    op = operation(expr)
-    op in (+, *) && return op(map(widen_integers, arguments(expr))...)
-    op === (/) && return divide(map(widen_integers, arguments(expr))...)
+    value isa Union{Integer, Rational} && return big(value) // 1
+    value isa BasicSymbolic || return nothing
+    issym(value) && return get!(() -> big(1000003) // (999983 + 2length(point)), point, value)
+    iscall(value) || return nothing
+    op = operation(value)
+    args = arguments(value)
     if op === (^)
-        base, exponent = arguments(expr)
-        return widen_integers(base)^unwrap_const(exponent)
+        base = exact_sample(args[1], point)
+        n = unwrap_const(args[2])
+        base === nothing && return nothing
+        return n isa Integer && !(iszero(base) && n < 0) ? base^n : nothing
     end
-    return expr
+    values = map(arg -> exact_sample(arg, point), args)
+    any(isnothing, values) && return nothing
+    op === (+) && return sum(values)
+    op === (*) && return prod(values)
+    op === (/) && return iszero(values[2]) ? nothing : values[1] / values[2]
+    # `rewrite` leaves factors of `exp(0)` behind
+    return op === exp && iszero(only(values)) ? big(1) // 1 : nothing
+end
+
+function has_nonzero_sample(expr)
+    value = exact_sample(expr, Dict{Any, Rational{BigInt}}())
+    return value !== nothing && !iszero(value)
 end
 
 """
@@ -940,9 +961,8 @@ for zero equivalence.
 Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
 """
 function zero_equivalence(expr, assumptions)
-    res = isknownzero(
-        simplify(widen_integers(strong_log_exp_simplify(expr)), expand = true)
-    )
+    res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true)) &&
+        !has_nonzero_sample(expr)
     push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
     return res
 end

@@ -75,9 +75,12 @@ end
     @test value((1024x - 1024)^7 / (x - 1)^7, x, 1) == big(2)^70
     # 2^130 does not fit in an Int128, so this must throw rather than wrap around
     @test_throws OverflowError value((2x - 2)^130 / (x - 1)^130, x, 1)
-    # large denominators, where the common denominator exceeds an Int64
-    a = (1000003, 1000033, 1000037, 1000039)
-    @test value(sum(1 / (x + ai) for ai in a), x, 0) == sum(1 // big(ai) for ai in a)
+    # products of these denominators do not fit in an Int64
+    n = Int64(10)^10
+    @test value(1 / (x + n)^2, x, 0) == 1 // big(n)^2
+    @test value(1 / (x + n) + 1 / (x + n + 1), x, 0) == 1 // big(n) + 1 // (big(n) + 1)
+    # (x + 2^32)^2 - x^2 - 2^33 x = 2^64, which `expand` reports as zero in Int64
+    @test value((x + Int64(2)^32)^2 - x^2 - Int64(2)^33 * x, x, 0) == big(2)^64
 end
 
 @testset "Symbolic parameters" begin
