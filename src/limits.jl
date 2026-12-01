@@ -569,10 +569,16 @@ function get_series_term(
                     error("Not implemented: POW with exponent $exponent that does not fit in an Int.")
                 end
                 n = Int(exponent)
+                if base_exponent isa Integer
+                    lead = widemul(n, base_exponent)
+                    i < lead && return zero(Field)
+                    (lead < typemin(Int) || lead > typemax(Int)) &&
+                        error("Not implemented: POW with leading exponent $lead that does not fit in an Int.")
+                end
                 cache = Dict{Tuple{Int, Int}, Any}()
                 function power_term(k, j)
-                    k == 1 && return get_series_term(base, ω, h, j, assumptions)
                     return get!(cache, (k, j)) do
+                        k == 1 && return get_series_term(base, ω, h, j, assumptions)
                         k1 = k ÷ 2
                         k2 = k - k1
                         exponent1 = k1 * base_exponent
@@ -598,6 +604,7 @@ function get_series_term(
         arg2 = prod(arg_rest)
         exponent1 = get_leading_exponent(arg1, ω, h, assumptions)
         exponent2 = get_leading_exponent(arg2, ω, h, assumptions)
+        (exponent1 === Inf || exponent2 === Inf) && return zero(Field)
         sm = zero(Field)
         for j in exponent1:(i - exponent2)
             t1 = get_series_term(arg1, ω, h, j, assumptions)
@@ -610,6 +617,7 @@ function get_series_term(
         @assert length(args) == 2
         num, den = args
         num_exponent = get_leading_exponent(num, ω, h, assumptions)
+        num_exponent === Inf && return zero(Field)
         den_exponent = get_leading_exponent(den, ω, h, assumptions)
         den_leading_term = get_series_term(den, ω, h, den_exponent, assumptions)
         @assert !zero_equivalence(den_leading_term, assumptions)
@@ -692,17 +700,8 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             # ω^0 coeff of log is log(lt)+h*exponent; nonzero unless lt≈1 and exponent==0
             if !zero_equivalence(lt - one(Field), assumptions) || !iszero(exponent)
                 0
-            elseif zero_equivalence(arg - one(Field), assumptions)
-                Inf
             else
-                # There will never be a term with power less than 0, and the zero power term
-                # is log(T0) which is handled above.
-                for i in 1:typemax(Int)
-                    if !zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions)
-                        return i
-                    end
-                    i > 1 + 1000 && error("This is likely due to known zero_equivalence bugs")
-                end
+                get_leading_exponent(arg - one(Field), ω, h, assumptions)
             end
         elseif op == exp
             0
@@ -712,7 +711,15 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                exponent * get_leading_exponent(base, ω, h, assumptions)
+                base_exponent = get_leading_exponent(base, ω, h, assumptions)
+                if exponent isa Integer && base_exponent isa Integer
+                    lead = widemul(exponent, base_exponent)
+                    (lead < typemin(Int) || lead > typemax(Int)) &&
+                        error("Not implemented: POW with leading exponent $lead that does not fit in an Int.")
+                    Int(lead)
+                else
+                    exponent * base_exponent
+                end
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -724,6 +731,8 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             get_leading_exponent(arg, ω, h, assumptions)
                 for arg in arguments(expr)
         )
+        exponent === Inf && return Inf
+        exponent = Int(exponent)
         for i in exponent:typemax(Int)
             sm = sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
             if !zero_equivalence(sm, assumptions)
