@@ -562,12 +562,25 @@ function get_series_term(
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                t = i ÷ exponent
-                if t * exponent == i # integral
-                    get_series_term(base, ω, h, t, assumptions)^exponent
-                else
-                    zero(Field)
+                n = Int(exponent)
+                base_exponent = get_leading_exponent(base, ω, h, assumptions)
+                base_exponent === Inf && return zero(Field)
+                cache = Dict{Tuple{Int, Int}, Any}()
+                function power_term(k, j)
+                    k == 1 && return get_series_term(base, ω, h, j, assumptions)
+                    return get!(cache, (k, j)) do
+                        k1 = k ÷ 2
+                        k2 = k - k1
+                        exponent1 = k1 * base_exponent
+                        exponent2 = k2 * base_exponent
+                        sm = zero(Field)
+                        for m in exponent1:(j - exponent2)
+                            sm += power_term(k1, m) * power_term(k2, j - m)
+                        end
+                        sm
+                    end
                 end
+                power_term(n, i)
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
