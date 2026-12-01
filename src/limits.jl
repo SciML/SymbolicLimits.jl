@@ -700,7 +700,8 @@ function get_series_term(
                 c0 = get_series_term(base, ω, h, e, assumptions)
                 r = [get_series_term(base, ω, h, e + m, assumptions) for m in 1:n]
                 series_composition_term(
-                    k -> narrow(binomial(Int128(p), k)) * exact_power(c0, p - k),
+                    # both `Int128`: on Julia 1.10 mixed argument types give a `Float64`
+                    k -> narrow(binomial(Int128(p), Int128(k))) * exact_power(c0, p - k),
                     r, Field, assumptions;
                     kmax = p
                 )
