@@ -1,0 +1,118 @@
+using SymbolicLimits, SymbolicUtils
+using Test
+
+@syms x::Real y::Real
+
+value(args...) = limit(args...)[1]
+
+@testset "Removable singularities of rational functions (issue 67)" begin
+    for (f, a, expected) in (
+            ((x^2 - 1) / (x - 1), 1, 2), # x + 1
+            ((x^3 - 8) / (x^2 - 4), 2, 3), # (x^2 + 2x + 4) / (x + 2)
+            ((x^2 - 4) / (x^2 - 5x + 6), 2, -4), # (x + 2) / (x - 3)
+            ((x^4 - 1) / (x - 1), 1, 4), # (x + 1) * (x^2 + 1)
+            ((x^3 - 3x + 2) / (x^3 - x^2 - x + 1), 1, 3 // 2), # (x + 2) / (x + 1)
+            ((x^5 - 5x + 4) / (x - 1)^2, 1, 10), # half the second derivative of x^5 at 1
+            ((9x^2 - 1) / (3x - 1), 1 // 3, 2), # 3x + 1
+            (((x + 1)^2 - 1) / x, 0, 2), # x + 2
+        )
+        @test value(f, x, a) == expected
+        @test value(f, x, a, :left) == expected
+        @test value(f, x, a, :right) == expected
+    end
+end
+
+# (x - a)^m (x + 5) / ((x - a)^n (x + 7)), expanded so that the common factor is hidden
+@testset "Multiplicity $m over $n at $a" for a in (1, -3 // 2), m in 1:3, n in 1:3
+    num = SymbolicUtils.expand((x - a)^m * (x + 5))
+    den = SymbolicUtils.expand((x - a)^n * (x + 7))
+    c = (a + 5) // (a + 7) # positive at both points
+    right = m > n ? 0 : m == n ? c : Inf
+    left = m > n ? 0 : m == n ? c : isodd(n - m) ? -Inf : Inf
+    @test value(num / den, x, a, :right) == right
+    @test value(num / den, x, a, :left) == left
+    if m >= n
+        @test value(num / den, x, a) == right
+    elseif isodd(n - m)
+        @test_throws ArgumentError value(num / den, x, a)
+    end
+end
+
+@testset "Poles and zeros left after cancellation" begin
+    f = (x^2 - 1) / (x - 1)^2 # (x + 1) / (x - 1)
+    @test value(f, x, 1, :left) == -Inf
+    @test value(f, x, 1, :right) == Inf
+    @test_throws ArgumentError value(f, x, 1)
+    @test value((x - 1)^2 / (x^2 - 1), x, 1) == 0 # (x - 1) / (x + 1)
+end
+
+@testset "Cancellation at infinity" begin
+    f = (x + 1)^3 - x^3 - 3x^2 # 3x + 1
+    @test value(f, x, Inf) == Inf
+    @test value(f / x, x, Inf) == 3
+    @test value((x + 1)^2 - x^2 - 2x, x, Inf) == 1
+end
+
+@testset "Taylor series of exp and log" begin
+    @test value((exp(x) - 1 - x) / x^2, x, 0) == 1 // 2
+    @test value((log(1 + x) - x) / x^2, x, 0) == -1 // 2
+    @test value((log(1 + x) - x + x^2 / 2) / x^3, x, 0) == 1 // 3
+    # log(1 + x + x^2) = x + x^2/2 + O(x^3)
+    @test value((log(1 + x + x^2) - x) / x^2, x, 0) == 1 // 2
+    # exp(u + u^2) = 1 + u + 3u^2/2 + O(u^3) with u = 1/x
+    @test value(x^2 * (exp(1 / x + 1 / x^2) - 1 - 1 / x), x, Inf) == 3 // 2
+    # exp(exp(x) - 1) generates the Bell numbers: 1 + x + 2x^2/2! + 5x^3/3! + ...
+    @test value((exp(exp(x) - 1) - 1 - x - x^2) / x^3, x, 0) == 5 // 6
+    # 1 / (exp(x) - 1) = 1/x - 1/2 + x/12 - x^3/720 + ...
+    @test value((x / (exp(x) - 1) - 1 + x / 2 - x^2 / 12) / x^4, x, 0) == -1 // 720
+end
+
+@testset "Integer arithmetic neither rounds nor wraps around" begin
+    # 1/(x + 13) = 1/13 - x/13^2 + x^2/13^3 + ...; rounding these in Float64 gave -Inf
+    @test value((1 / (x + 13) - 1 // 13 + x * (1 // 169)) / x^2, x, 0) == 1 // 2197
+    # 2^70 does not fit in an Int64
+    @test value((2x - 2)^70 / (x - 1)^70, x, 1) == big(2)^70
+    @test value((1024x - 1024)^7 / (x - 1)^7, x, 1) == big(2)^70
+    # 2^130 does not fit in an Int128, so this must throw rather than wrap around
+    @test_throws OverflowError value((2x - 2)^130 / (x - 1)^130, x, 1)
+    # large denominators, where the common denominator exceeds an Int64
+    a = (1000003, 1000033, 1000037, 1000039)
+    @test value(sum(1 / (x + ai) for ai in a), x, 0) == sum(1 // big(ai) for ai in a)
+end
+
+@testset "Symbolic parameters" begin
+    iszero_difference(u, v) =
+        isequal(SymbolicUtils.unwrap_const(SymbolicUtils.simplify(u - v; expand = true)), 0)
+    @test iszero_difference(value(((x + y)^3 - y^3) / x, x, 0), 3y^2)
+    @test iszero_difference(value((log(x + y) - log(y)) / x, x, 0), 1 / y)
+    @test iszero_difference(value((x^2 + 2x * y) / x, x, 0), 2y)
+end
+
+@testset "Floating point numbers" begin
+    # 0.5 is exact, so the singularity is removable
+    @test value((x^2 - 0.25) / (x - 0.5), x, 0.5) == 1
+    # 0.1^2 != 0.01 in Float64: whether the numerator vanishes cannot be decided
+    for side in (:left, :right, :both)
+        @test_throws ArgumentError value((x^2 - 0.01) / (x - 0.1), x, 0.1, side)
+    end
+    @test_throws ArgumentError value((x - 0.1) / (x^2 - 0.01), x, 0.1, :right)
+    @test_throws ArgumentError value((x^2 - 0.01) / (x^3 - 0.001), x, 0.1, :right)
+    @test_throws ArgumentError value(1 / (x^2 - 0.01), x, 0.1, :right)
+    @test_throws ArgumentError value(log(x^2 - 0.01), x, 0.1, :right)
+    @test_throws ArgumentError value(exp(-(x^2 - 0.01) / (x - 0.1)^2), x, 0.1, :right)
+    # without a vanishing divisor the rounding residue is harmless, and must not throw
+    v, assumptions = limit(x^2 - 0.01, x, 0.1)
+    @test abs(v) < 1.0e-15
+    @test all(a -> a === true, assumptions)
+    @test abs(value((x^2 - 2) / (x + 1), x, sqrt(2))) < 1.0e-15
+    @test value(exp(x^2 - 2), x, sqrt(2)) ≈ 1
+end
+
+@testset "Unchanged behavior" begin
+    @test value((x^2 + 1) / (x + 2), x, 0) == 1 // 2
+    @test value((2x^2 + 1) / (x^2 - x), x, Inf) == 2
+    @test value(1 / x, x, 0, :left) == -Inf
+    @test value(1 / x, x, 0, :right) == Inf
+    @test_throws ArgumentError value(1 / x, x, 0)
+    @test_throws ErrorException value((sqrt(x) - 1) / (x - 1), x, 1)
+end
