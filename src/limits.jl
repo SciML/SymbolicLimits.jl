@@ -466,6 +466,218 @@ function rewrite(
 end
 
 """
+    symbols_in(expr, acc)
+
+Collect the names of the symbols occurring in `expr` into `acc`.
+
+# Arguments
+
+  - `expr`: The expression to inspect.
+  - `acc`: The set of symbol names accumulated so far.
+
+# Returns
+
+The set `acc` with the symbol names in `expr` added.
+"""
+function symbols_in(expr, acc = Set{Symbol}())
+    expr isa BasicSymbolic || return acc
+    if issym(expr)
+        push!(acc, expr.name)
+    elseif iscall(expr)
+        for arg in arguments(expr)
+            symbols_in(arg, acc)
+        end
+    end
+    return acc
+end
+
+"""
+    h_multiple(expr, h)
+
+Return the real number `q` with `expr == q * h` when simplification proves one, else `nothing`.
+
+# Arguments
+
+  - `expr`: The expression to test.
+  - `h`: The expression whose multiples are recognized.
+
+# Returns
+
+The real multiplier `q`, or `nothing` when no real multiplier is found.
+"""
+function h_multiple(expr, h)
+    unwrap_const(h) isa Number && return nothing
+    isknownzero(h) && return nothing
+    ratio = unwrap_const(simplify(strong_log_exp_simplify(expr / h), expand = true))
+    return ratio isa Real ? ratio : nothing
+end
+
+"""
+    plain_h_coefficient(coeff, h)
+
+Return the real coefficient `k` of the term `k * h` in the series coefficient `coeff`.
+
+The ω⁰ coefficient of a `log` is `log(t0) + e * h`, so a coefficient can contain a multiple
+of `h`. This function only recognizes multiples that are explicit in the arithmetic of
+`coeff` (sums and numeric multiples); anything that could hide a multiple of `h`, such as a
+`log` or `exp` of an expression involving the symbols of `h`, gives `nothing`.
+
+# Arguments
+
+  - `coeff`: A series coefficient, which does not contain `ω`.
+  - `h`: The argument of the distinguished exponential `ω = exp(h)`.
+
+# Returns
+
+The real coefficient `k`, or `nothing` when it cannot be determined.
+"""
+function plain_h_coefficient(coeff, h)
+    value = unwrap_const(coeff)
+    value isa Number && return 0
+    value isa BasicSymbolic || return nothing
+    isknownzero(value) && return 0
+    multiple = h_multiple(value, h)
+    multiple !== nothing && return multiple
+    h_symbols = symbols_in(h)
+    if isadd(value)
+        total = 0
+        for arg in arguments(value)
+            k = plain_h_coefficient(arg, h)
+            k === nothing && return nothing
+            total += k
+        end
+        return total
+    elseif ismul(value)
+        numeric = 1
+        symbolic_factors = Any[]
+        for arg in arguments(value)
+            factor = unwrap_const(arg)
+            if factor isa Number
+                numeric *= factor
+            else
+                push!(symbolic_factors, arg)
+            end
+        end
+        isempty(symbolic_factors) && return 0
+        if length(symbolic_factors) == 1
+            k = plain_h_coefficient(only(symbolic_factors), h)
+            return k === nothing ? nothing : numeric * k
+        end
+        for factor in symbolic_factors
+            k = plain_h_coefficient(factor, h)
+            (k === nothing || !iszero(k)) && return nothing
+        end
+        return 0
+    elseif isdiv(value)
+        num, den = arguments(value)
+        divisor = unwrap_const(den)
+        divisor isa Number || return nothing
+        k = plain_h_coefficient(num, h)
+        return k === nothing ? nothing : k / divisor
+    elseif issym(value)
+        return value.name in h_symbols ? nothing : 0
+    elseif iscall(value)
+        return isempty(intersect(symbols_in(value), h_symbols)) ? 0 : nothing
+    else
+        return nothing
+    end
+end
+
+"""
+    leading_exponent_lower_bound(expr, ω, h, assumptions)
+
+Return a lower bound on the leading exponent of `expr` in powers of `ω`.
+
+Unlike [`get_leading_exponent`](@ref), this never searches upward through the coefficients
+of a sum: the bound for a sum is the minimum bound of its terms, since cancellation can
+only raise the leading exponent.
+
+# Arguments
+
+  - `expr`: The expression to analyze.
+  - `ω`: A symbol representing the distinguished exponential `exp(h)`.
+  - `h`: The argument of the distinguished exponential.
+  - `assumptions`: A set to track assumptions made during computation.
+
+# Returns
+
+A number no larger than the leading exponent of `expr`.
+"""
+function leading_exponent_lower_bound(expr, ω, h, assumptions)
+    expr isa BasicSymbolic || return get_leading_exponent(expr, ω, h, assumptions)
+    if isadd(expr)
+        return minimum(
+            arg -> leading_exponent_lower_bound(arg, ω, h, assumptions),
+            arguments(expr)
+        )
+    elseif ismul(expr)
+        return sum(
+            arg -> leading_exponent_lower_bound(arg, ω, h, assumptions),
+            arguments(expr)
+        )
+    elseif isterm(expr) && operation(expr) == log
+        return 0
+    else
+        return get_leading_exponent(expr, ω, h, assumptions)
+    end
+end
+
+"""
+    series_has_no_negative_terms(expr, ω, h, assumptions)
+
+Check whether the series expansion of `expr` in powers of `ω` has no negative powers.
+
+# Arguments
+
+  - `expr`: The expression to analyze.
+  - `ω`: A symbol representing the distinguished exponential `exp(h)`.
+  - `h`: The argument of the distinguished exponential.
+  - `assumptions`: A set to track assumptions made during computation.
+
+# Returns
+
+`true` when every coefficient of a negative power of `ω` is zero.
+"""
+function series_has_no_negative_terms(expr, ω, h, assumptions)
+    bound = leading_exponent_lower_bound(expr, ω, h, assumptions)
+    bound >= 0 && return true
+    return all(
+        i -> zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions),
+        Int(bound):-1
+    )
+end
+
+"""
+    exp_series_shift(arg, ω, h, assumptions)
+
+Split the ω⁰ coefficient of `arg` as `k * h + rest` for an integer `k`, when possible.
+
+Then `exp(arg) = ω^k * exp(rest) * exp(arg - c₀)`, where `c₀` is that coefficient, so the
+series of `exp(arg)` starts at the power `ω^k` instead of putting `exp(k * h) = ω^k` into
+a coefficient, where it would not be in a lower comparability class than `ω`.
+
+# Arguments
+
+  - `arg`: The argument of an `exp` whose series is being computed.
+  - `ω`: A symbol representing the distinguished exponential `exp(h)`.
+  - `h`: The argument of the distinguished exponential.
+  - `assumptions`: A set to track assumptions made during computation.
+
+# Returns
+
+The pair `(k, rest)`, or `nothing` when no integer split can be determined.
+"""
+function exp_series_shift(arg, ω, h, assumptions)
+    h === nothing && return nothing
+    coeff0 = get_series_term(arg, ω, h, 0, assumptions)
+    k = plain_h_coefficient(coeff0, h)
+    (k === nothing || !(k isa Real) || !isinteger(k)) && return nothing
+    shift = Int(k)
+    rest = unwrap_const(coeff0 - shift * h)
+    return shift, rest
+end
+
+"""
     get_series_term(expr, ω, h, i, assumptions)
 
 Get the coefficient of `ω^i` in the series expansion of `expr` around the most rapidly varying term.
@@ -531,8 +743,27 @@ function get_series_term(
                 -sm
             end
         elseif op == exp
-            i < 0 && return zero(Field)
             arg = only(arguments(expr))
+            if series_has_no_negative_terms(arg, ω, h, assumptions)
+                shift = exp_series_shift(arg, ω, h, assumptions)
+                if shift !== nothing
+                    k, rest = shift
+                    j = i - k
+                    j < 0 && return zero(Field)
+                    # ω^k * e^rest * sum (arg - c0)^m / m!, where arg - c0 has
+                    # no ω^0 term, so its powers use the terms of arg from ω^1 on.
+                    sm = j == 0 ? one(Field) : zero(Field)
+                    for m in 1:j
+                        term = j ÷ m
+                        if term * m == j # integral
+                            sm += get_series_term(arg, ω, h, term, assumptions)^m /
+                                factorial(m)
+                        end
+                    end
+                    return unwrap_const(sm * exp(rest))
+                end
+            end
+            i < 0 && return zero(Field)
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             sm = i == 0 ? one(Field) : zero(Field) # k == 0 adds one to the sum
             if exponent == 0
@@ -684,7 +915,13 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
                 )
             end
         elseif op == exp
-            0
+            arg = only(arguments(expr))
+            if series_has_no_negative_terms(arg, ω, h, assumptions)
+                shift = exp_series_shift(arg, ω, h, assumptions)
+                shift === nothing ? 0 : first(shift)
+            else
+                0
+            end
         elseif op == ^
             args = arguments(expr)
             @assert length(args) == 2
