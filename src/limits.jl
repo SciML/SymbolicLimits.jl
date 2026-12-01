@@ -562,9 +562,13 @@ function get_series_term(
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                n = Int(exponent)
                 base_exponent = get_leading_exponent(base, ω, h, assumptions)
                 base_exponent === Inf && return zero(Field)
+                if exponent > typemax(Int)
+                    base_exponent > 0 && return zero(Field)
+                    error("Not implemented: POW with exponent $exponent that does not fit in an Int.")
+                end
+                n = Int(exponent)
                 cache = Dict{Tuple{Int, Int}, Any}()
                 function power_term(k, j)
                     k == 1 && return get_series_term(base, ω, h, j, assumptions)
