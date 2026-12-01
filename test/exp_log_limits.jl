@@ -1,7 +1,7 @@
 using SymbolicLimits, SymbolicUtils
 using Test
 
-@syms u::Real
+@syms u::Real a::Real b::Real y::Real
 
 # exp(log(u)) == u for u > 0, so the right-hand limit at 0 is 0 (#62)
 @test limit(exp(log(u)), u, 0, :right)[1] == 0
@@ -17,3 +17,25 @@ using Test
 
 # exp(log(u)) == u → ∞ at ∞
 @test limit(exp(log(u)), u, Inf)[1] == Inf
+
+@test limit(exp(log(u)) / u, u, 0, :right)[1] == 1
+@test limit(u * exp(-log(u)), u, 0, :right)[1] == 1
+@test limit((exp(log(u)) - u) / u^2, u, 0, :right)[1] == 0
+@test limit((exp(log(u) + u) - u - u^2) / u^3, u, 0, :right)[1] == 0.5
+@test limit((exp(2 * log(u) + u) - u^2 - u^3) / u^4, u, 0, :right)[1] == 0.5
+@test limit((exp(-log(u) + u) - 1 / u - 1) / u, u, 0, :right)[1] == 0.5
+@test limit(exp((log(u) + log(1 / u)) / y), u, 0, :right)[1] == 1
+@test limit(exp((log(u) + log(1 / u))^2), u, 0, :right)[1] == 1
+
+@test limit(((1 // 10) * exp(u) + (2 // 10) * exp(2 * u) - 3 // 10) / u, u, 0, :right)[1] ==
+    0.5
+@test limit(((1 // 3) * exp(u) + (1 // 6) * exp(2 * u) - 1 // 2) / u, u, 0, :right)[1] ≈ 2 / 3
+@test limit(((1 // 10) * exp(u) + (2 // 10) * exp(2 * u) - 3 // 10) / u, u, 0)[1] == 0.5
+@test limit(exp(exp(-u)), u, Inf)[1] === 1
+
+@test limit((exp((1 + a) * (1 + b) - 1 - a - b - a * b + u) - 1 - u) / u^2, u, 0)[1] == 0.5
+@test limit((exp(2 * (log(u + u^2) + 1) - log(u + u^2) - 2) - u) / u^2, u, 0, :right)[1] == 1
+@test limit((exp((a + 1) * log(u + u^2) - a * log(u + u^2)) - u) / u^2, u, 0, :right)[1] == 1
+
+@test limit((exp(u^21) - 1) / u^21, u, 0)[1] == 1
+@test limit((exp(u^25) - 1) / u^25, u, 0)[1] == 1
