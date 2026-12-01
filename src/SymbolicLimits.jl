@@ -26,13 +26,18 @@ Compute the symbolic limit of `expr` as `var` approaches `h`.
 
 A tuple `(value, assumptions)`, where `value` is the computed limit and `assumptions` is a
 `Set` of symbolic propositions used by the zero-equivalence heuristic. The result is valid
-when every proposition in `assumptions` holds.
+when every proposition in `assumptions` holds. Exact integer and rational results are
+returned as `Int` or `Rational{Int}` values, widening to `Int128` or `Rational{Int128}`
+when they do not fit in an `Int`.
 
 # Throws
 
 Throws `ArgumentError` when `side` is not `:left`, `:right`, or `:both`, or when a direction
 is incompatible with an infinite limit point. A two-sided finite limit throws `ArgumentError`
-when its one-sided values differ.
+when its one-sided values differ. Also throws `ArgumentError` when a divisor, a log argument,
+or an infinite limit depends on whether a floating point series coefficient that cancels to
+rounding level is zero, and `OverflowError` when an exact series coefficient does not fit in
+an `Int128`.
 
 # Examples
 

@@ -51,6 +51,8 @@ end
     @test value(f, x, Inf) == Inf
     @test value(f / x, x, Inf) == 3
     @test value((x + 1)^2 - x^2 - 2x, x, Inf) == 1
+    # an identically zero summand has leading exponent Inf alongside finite ones
+    @test value(((x + 1)^2 - x^2 - 2x - 1) * x + 2, x, Inf) == 2
 end
 
 @testset "Taylor series of exp and log" begin
@@ -92,6 +94,16 @@ end
     @test iszero_difference(value(((x + y)^3 - y^3) / x, x, 0), 3y^2)
     @test iszero_difference(value((log(x + y) - log(y)) / x, x, 0), 1 / y)
     @test iszero_difference(value((x^2 + 2x * y) / x, x, 0), 2y)
+    # constants left by a cancelled parameter still widen: 2^35 * 2^35 must not wrap to 0
+    g1 = (Int64(2)^35 * x * y) / (x * y + x^2 * y) + x
+    g2 = (Int64(2)^35 * x * y) / (x * y + 2 * x^2 * y) + x
+    @test value(g1 * g2, x, 0) == big(2)^70
+    n = big(10)^10
+    q1 = (x * y) / (Int64(10)^10 * x * y + x^2 * y) + x
+    q2 = (x * y) / ((Int64(10)^10 + 1) * x * y + x^2 * y) + x
+    @test value(q1 * q2, x, 0) == 1 // (n * (n + 1))
+    @test value(q1 + q2, x, 0) == 1 // n + 1 // (n + 1)
+    @test !(SymbolicLimits.mul((2y) / y, SymbolicLimits.exact(3)) isa SymbolicUtils.BasicSymbolic)
 end
 
 @testset "Floating point numbers" begin
@@ -112,6 +124,17 @@ end
     @test all(a -> a === true, assumptions)
     @test abs(value((x^2 - 2) / (x + 1), x, sqrt(2))) < 1.0e-15
     @test value(exp(x^2 - 2), x, sqrt(2)) ≈ 1
+    # a residue in a subterm that a dominant term absorbs must not throw
+    @test value(1 / (((x + 0.1)^2 - 0.01) * (x + 1.0) + 5.0), x, 0.0) ≈ 0.2
+    @test value(log(((x + 0.1)^2 - 0.01) * (x + 1.0) + exp(1.0)), x, 0.0) ≈ 1.0
+    # nor may a cancelled intermediate power in a series composition
+    @test value(
+        (1 / (1 + 0.1x + 0.3x^2 - 0.45x^3) - 1.0 + 0.1x + 0.29x^2 - 0.509x^3) / x^5,
+        x, 0.0, :right
+    ) == -Inf
+    # smooth inputs well above rounding noise must not throw either
+    @test value(1 / (x^2 - 0.99999999), x, 1.0) ≈ 1.0e8 rtol = 1.0e-6
+    @test value(1 / (x^2 - 0.9997f0), x, 1.0f0) ≈ 1 / (1 - Float64(0.9997f0)) rtol = 1.0e-3
 end
 
 @testset "Unchanged behavior" begin

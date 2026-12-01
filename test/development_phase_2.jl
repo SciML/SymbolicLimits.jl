@@ -24,6 +24,8 @@ let limit = ((args...) -> SymbolicLimits.limit_inf(args...)[1]),
     @test get_series_term(ω^2, ω, nothing, 2) == 1
     @test get_series_term(ω^2, ω, nothing, 1) == 0
     @test_throws ErrorException get_series_term((1 + ω)^1.5, ω, nothing, 1)
+    @test_throws ErrorException get_series_term((1 + x)^1.5, ω, nothing, 1)
+    @test SymbolicLimits.monomial_exponent(ω^(big(2)^70), ω) === nothing
     @test zero_equivalence(1.0 - exp(-x + exp(log(x)))) # sus b.c. domain is not R, but okay
     @test limit(x + log(x) - exp(exp(1 / x + log(log(x)))), x) == 0
     @test limit(log(log(x * exp(x * exp(x)) + 1)) - exp(exp(log(log(x)) + 1 / x)), x) == 0

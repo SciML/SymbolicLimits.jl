@@ -88,9 +88,9 @@ zero-equivalence heuristic.
 
 # Throws
 
-Among other errors, throws `ArgumentError` when the limit depends on whether a floating point
-series coefficient that cancels to rounding level is zero, and `OverflowError` when an exact
-series coefficient does not fit in an `Int128`.
+Among other errors, throws `ArgumentError` when a divisor, a log argument, or an infinite
+limit depends on whether a floating point series coefficient that cancels to rounding level
+is zero, and `OverflowError` when an exact series coefficient does not fit in an `Int128`.
 """
 function limit_inf(expr, x::BasicSymbolic)
     assumptions = Set{Any}()
@@ -180,7 +180,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         operation(ex)(f.(arguments(ex))...)
     end
 
-    known_residues = count_residues(assumptions)
+    known_residues = residues_in(assumptions)
     exponent = get_leading_exponent(expr2, ω_sym, h, assumptions)
     exponent === Inf && return (0, 0) # TODO: track sign
     leading_coefficient = get_series_term(expr2, ω_sym, h, exponent, assumptions)
@@ -196,7 +196,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     end
     value = unwrap_const(res[1])
     if exponent < 0 || value isa Number && isinf(value)
-        check_residues(assumptions, known_residues)
+        check_residues(new_residues(assumptions, known_residues), leading_coefficient)
     end
     return res
 end
@@ -493,9 +493,24 @@ function narrow(c::Rational)
 end
 issymbolic(c) = unwrap_const(c) isa BasicSymbolic
 lower(c) = narrow(unwrap_const(c))
-mul(a, b) = issymbolic(a) || issymbolic(b) ? lower(a) * lower(b) : a * b
-divide(a, b) = issymbolic(a) || issymbolic(b) ? lower(a) / lower(b) : a / b
-divide(a::Integer, b::Integer) = exact(a) // b
+# A symbolic operation whose parameters cancel leaves a constant `BasicSymbolic`
+# wrapping an un-widened scalar; unwrap and widen those like any other scalar.
+normalize_coeff(c) = issymbolic(c) ? c : exact(unwrap_const(c))
+# Outputs are narrowed again; every arithmetic entry point re-widens its inputs.
+finish_coeff(c) = issymbolic(c) ? c : narrow(unwrap_const(c))
+
+function mul(a, b)
+    a, b = normalize_coeff(a), normalize_coeff(b)
+    return finish_coeff(issymbolic(a) || issymbolic(b) ? lower(a) * lower(b) : a * b)
+end
+function divide(a, b)
+    a, b = normalize_coeff(a), normalize_coeff(b)
+    if issymbolic(a) || issymbolic(b)
+        return finish_coeff(lower(a) / lower(b))
+    end
+    return finish_coeff(a isa Integer && b isa Integer ? exact(a) // b : a / b)
+end
+divide(a::Integer, b::Integer) = narrow(exact(a) // b)
 
 function exact_power(c, n)
     n == 0 && return 1
@@ -509,16 +524,27 @@ end
 # `assumptions` so that those uses can throw; `limit_inf` removes the records again.
 mutable struct RoundingResidue
     value::Any
+    scale::Any
 end
 
-count_residues(assumptions) = count(a -> a isa RoundingResidue, assumptions)
+# Near rounding noise: far above one rounding step, far below `sqrt(eps)`.
+residue_tol(value) = 256 * eps(typeof(value))
 
-function check_residues(assumptions, known)
-    count_residues(assumptions) > known || return nothing
-    value = first(a for a in assumptions if a isa RoundingResidue).value
+residues_in(assumptions) = Any[a for a in assumptions if a isa RoundingResidue]
+new_residues(assumptions, known) = Any[r for r in residues_in(assumptions) if !(r in known)]
+
+function check_residues(residues, governing)
+    isempty(residues) && return nothing
+    value = unwrap_const(governing)
+    if value isa Number
+        # Only the coefficient that governs the decision can throw: a residue
+        # absorbed into a much larger governing coefficient cannot change it.
+        any(r -> abs(value) <= residue_tol(r.value) * r.scale, residues) || return nothing
+    end
+    residue = first(residues).value
     throw(
         ArgumentError(
-            "Cannot determine whether the floating point series coefficient $value is zero, \
+            "Cannot determine whether the floating point series coefficient $residue is zero, \
             and the limit depends on it. Use exact numbers (integers or rationals) instead."
         )
     )
@@ -543,9 +569,10 @@ The value of `f()`.
 Throws `ArgumentError` when `f` computes such a coefficient.
 """
 function without_residues(f, assumptions)
-    known = count_residues(assumptions)
+    known = residues_in(assumptions)
     result = f()
-    check_residues(assumptions, known)
+    governing = result isa Tuple ? last(result) : result
+    check_residues(new_residues(assumptions, known), governing)
     return result
 end
 
@@ -565,15 +592,18 @@ Sum the series coefficients in `terms`, returning `zero(Field)` if there are non
 The sum of `terms`.
 """
 function sum_coefficients(terms, Field, assumptions)
-    nonzero = Any[t for t in terms if !isknownzero(t)]
+    nonzero = Any[normalize_coeff(t) for t in terms if !isknownzero(t)]
     isempty(nonzero) && return zero(Field)
-    any(issymbolic, nonzero) && map!(lower, nonzero, nonzero)
-    total = sum(nonzero)
+    total = if any(issymbolic, nonzero)
+        finish_coeff(sum(lower, nonzero))
+    else
+        finish_coeff(sum(nonzero))
+    end
     value = unwrap_const(total)
     if value isa AbstractFloat && isfinite(value) && !iszero(value)
         scale = sum(t -> t isa Number ? abs(t) : zero(value), unwrap_const.(nonzero))
-        abs(value) > sqrt(eps(typeof(value))) * scale ||
-            push!(assumptions, RoundingResidue(value))
+        abs(value) > residue_tol(value) * scale ||
+            push!(assumptions, RoundingResidue(value, scale))
     end
     return total
 end
@@ -627,15 +657,19 @@ function monomial_exponent(expr, ω)
     op = operation(value)
     args = arguments(value)
     if op === (^) && unwrap_const(args[2]) isa Integer
+        n = unwrap_const(args[2])
+        typemin(Int) <= n <= typemax(Int) || return nothing
         k = monomial_exponent(args[1], ω)
-        return k === nothing ? nothing : k * Int(unwrap_const(args[2]))
+        k === nothing && return nothing
+        product = widemul(k, Int(n))
+        return typemin(Int) <= product <= typemax(Int) ? Int(product) : nothing
     end
     exponents = [monomial_exponent(arg, ω) for arg in args]
     any(isnothing, exponents) && return nothing
     op === (*) && return sum(exponents)
     op === (/) && return exponents[1] - exponents[2]
     op === (+) && return allequal(exponents) ? first(exponents) : nothing
-    return all(iszero, exponents) ? 0 : nothing
+    return op in (exp, log) && all(iszero, exponents) ? 0 : nothing
 end
 
 """
@@ -864,16 +898,18 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
                 e, get_series_term(arg, ω, h, e, assumptions)
             end
             # ω^0 coeff of log is log(lt)+h*exponent; nonzero unless lt≈1 and exponent==0
+            known = residues_in(assumptions)
             lt_minus_one = sum_coefficients(Any[lt, -one(Field)], Field, assumptions)
+            check_residues(new_residues(assumptions, known), lt_minus_one)
             if !zero_equivalence(lt_minus_one, assumptions) || !iszero(exponent)
                 0
             else
-                # There will never be a term with power less than 0, and the zero power term
-                # is log(T0) which is handled above.
-                findfirst(
-                    i -> !zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions),
-                    1:typemax(Int)
-                )
+                for i in 1:1000
+                    if !zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions)
+                        return i
+                    end
+                end
+                error("This is likely due to known zero_equivalence bugs")
             end
         elseif op == exp
             0
@@ -891,10 +927,9 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             error("Not implemented: $op")
         end
     elseif isadd(expr)
-        exponent = minimum(
-            get_leading_exponent(arg, ω, h, assumptions)
-                for arg in arguments(expr)
-        )
+        arg_exponents = Any[get_leading_exponent(arg, ω, h, assumptions) for arg in arguments(expr)]
+        all(e -> e === Inf, arg_exponents) && return Inf
+        exponent = minimum(Int(e) for e in arg_exponents if e !== Inf)
         for i in exponent:typemax(Int)
             sm = sum_coefficients(
                 Any[get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr)],
@@ -913,9 +948,8 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         num, den = args
         # The naive answer is actually correct. See the get_series_term implementation for how.
         num_exponent = get_leading_exponent(num, ω, h, assumptions)
-        den_exponent = without_residues(assumptions) do
-            get_leading_exponent(den, ω, h, assumptions)
-        end
+        # The divisor's leading coefficient itself is checked in `get_series_term`.
+        den_exponent = get_leading_exponent(den, ω, h, assumptions)
         num_exponent - den_exponent
     else
         error("Unknown Expr type")
@@ -1008,6 +1042,14 @@ Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set
 function zero_equivalence(expr, assumptions)
     res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true)) &&
         !surely_nonzero(expr)
+    if !res
+        value = unwrap_const(expr)
+        # `log(arg)` is zero exactly when `arg - 1` is; testing that form lets
+        # expansion cancel inside the argument, under the same nonzero guard.
+        if value isa BasicSymbolic && iscall(value) && operation(value) == log
+            res = zero_equivalence(only(arguments(value)) - 1, assumptions)
+        end
+    end
     push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
     return res
 end
