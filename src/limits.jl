@@ -89,6 +89,7 @@ zero-equivalence heuristic.
 function limit_inf(expr, x::BasicSymbolic)
     assumptions = Set{Any}()
     limit = signed_limit_inf(expr, x, assumptions)[1]
+    filter!(a -> !(a isa RoundingResidue), assumptions)
     return limit, assumptions
 end
 
@@ -117,7 +118,8 @@ A tuple `(limit, sign)` where:
 """
 function signed_limit_inf(expr::Field, x::BasicSymbolic, assumptions) where {Field}
     @assert symtype(x) <: Field || Field <: symtype(x)
-    return expr, sign(expr)
+    value = narrow(expr)
+    return value, sign(value)
 end
 function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptions) where {T}
     Field = symtype(expr)
@@ -172,6 +174,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         operation(ex)(f.(arguments(ex))...)
     end
 
+    known_residues = count_residues(assumptions)
     exponent = get_leading_exponent(expr2, ω_sym, h, assumptions)
     exponent === Inf && return (0, 0) # TODO: track sign
     leading_coefficient = get_series_term(expr2, ω_sym, h, exponent, assumptions)
@@ -184,6 +187,10 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         copysign(zero(Field), lc_sign), lc_sign
     else
         leading_coefficient, lc_sign
+    end
+    value = unwrap_const(res[1])
+    if exponent < 0 || value isa Number && isinf(value)
+        check_residues(assumptions, known_residues)
     end
     return res
 end
@@ -465,6 +472,144 @@ function rewrite(
     return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
 end
 
+# Series coefficients are computed exactly where the input allows it. Integer and rational
+# constants become `Int128` rationals (`BigInt` ones stay `BigInt`), whose arithmetic does not
+# round and throws on overflow. `narrow` undoes the widening on returned values. Unlike
+# `Rational{BigInt}`, these combine with `Float64` to give `Float64`.
+exact(c) = c
+exact(c::Union{Integer, Rational}) = c // Int128(1)
+narrow(c) = c
+narrow(c::Int128) = typemin(Int) <= c <= typemax(Int) ? Int(c) : c
+function narrow(c::Rational)
+    num, den = narrow(numerator(c)), narrow(denominator(c))
+    return isone(den) ? num : num // den
+end
+divide(a, b) = a / b
+divide(a::Integer, b::Integer) = exact(a) // b
+
+function exact_power(c, n)
+    n == 0 && return 1
+    value = unwrap_const(c)
+    return value isa Number && isone(value) ? value : exact(value)^n
+end
+
+# A floating point sum that cancels to the level of rounding error may or may not be zero.
+# Keeping it as a nonzero coefficient is harmless for a value close to zero, but not when it is
+# divided by, is the argument of a log, or makes the limit infinite. Such sums are recorded in
+# `assumptions` so that those uses can throw; `limit_inf` removes the records again.
+mutable struct RoundingResidue
+    value::Any
+end
+
+count_residues(assumptions) = count(a -> a isa RoundingResidue, assumptions)
+
+function check_residues(assumptions, known)
+    count_residues(assumptions) > known || return nothing
+    value = first(a for a in assumptions if a isa RoundingResidue).value
+    throw(
+        ArgumentError(
+            "Cannot determine whether the floating point series coefficient $value is zero, \
+            and the limit depends on it. Use exact numbers (integers or rationals) instead."
+        )
+    )
+end
+
+"""
+    without_residues(f, assumptions)
+
+Return `f()`, requiring that no coefficient it computes may be nothing but rounding error.
+
+# Arguments
+
+  - `f`: A function of no arguments that computes a divisor or the argument of a log.
+  - `assumptions`: The set in which `sum_coefficients` records such coefficients.
+
+# Returns
+
+The value of `f()`.
+
+# Throws
+
+Throws `ArgumentError` when `f` computes such a coefficient.
+"""
+function without_residues(f, assumptions)
+    known = count_residues(assumptions)
+    result = f()
+    check_residues(assumptions, known)
+    return result
+end
+
+"""
+    sum_coefficients(terms, Field, assumptions)
+
+Sum the series coefficients in `terms`, returning `zero(Field)` if there are none.
+
+# Arguments
+
+  - `terms`: A collection of scalar or symbolic coefficients.
+  - `Field`: The type that determines the zero returned for an empty sum.
+  - `assumptions`: A set to record floating point sums that may only be rounding error.
+
+# Returns
+
+The sum of `terms`.
+"""
+function sum_coefficients(terms, Field, assumptions)
+    nonzero = Any[t for t in terms if !isknownzero(t)]
+    isempty(nonzero) && return zero(Field)
+    total = sum(nonzero)
+    value = unwrap_const(total)
+    if value isa AbstractFloat && isfinite(value) && !iszero(value)
+        scale = sum(t -> t isa Number ? abs(t) : zero(value), unwrap_const.(nonzero))
+        abs(value) > sqrt(eps(typeof(value))) * scale ||
+            push!(assumptions, RoundingResidue(value))
+    end
+    return total
+end
+
+"""
+    series_composition_term(a, r, Field, assumptions; kmax = length(r))
+
+Return the coefficient of `ω^n` in `sum(a(k) * s^k for k in 0:kmax)`, where
+`s = r[1]*ω + r[2]*ω^2 + ... + r[n]*ω^n` and `n = length(r)`.
+
+# Arguments
+
+  - `a`: A function returning the `k`th coefficient of the outer power series.
+  - `r`: The coefficients of `ω^1` through `ω^n` of the inner series `s`.
+  - `Field`: The type that determines the zero returned for an empty sum.
+  - `assumptions`: Passed to `sum_coefficients`.
+  - `kmax`: The degree of the outer series.
+
+# Returns
+
+The coefficient of `ω^n`.
+"""
+function series_composition_term(a, r, Field, assumptions; kmax = length(r))
+    n = length(r)
+    n == 0 && return a(0)
+    lowest = findfirst(!isknownzero, r)
+    lowest === nothing && return zero(Field)
+    # `power[m]` is the coefficient of ω^m in s^k. Every product that contributes to it must
+    # be included: it is not just `r[m ÷ k]^k`.
+    power = r
+    terms = Any[]
+    for k in 1:min(n ÷ lowest, kmax) # higher powers of s start above ω^n
+        if k > 1
+            power = [
+                sum_coefficients(
+                    Any[
+                        power[j] * r[m - j] for j in 1:(m - 1)
+                            if !isknownzero(power[j]) && !isknownzero(r[m - j])
+                    ], Field, assumptions
+                ) for m in 1:n
+            ]
+        end
+        isknownzero(power[n]) || push!(terms, a(k) * power[n])
+    end
+    return sum_coefficients(terms, Field, assumptions)
+end
+
 """
     get_series_term(expr, ω, h, i, assumptions)
 
@@ -508,66 +653,57 @@ function get_series_term(
     elseif isterm(expr)
         op = operation(expr)
         if op == log
+            i < 0 && return zero(Field)
             arg = only(arguments(expr))
-            exponent = get_leading_exponent(arg, ω, h, assumptions)
-            t0 = get_series_term(arg, ω, h, exponent, assumptions)
+            exponent, t0 = without_residues(assumptions) do
+                e = get_leading_exponent(arg, ω, h, assumptions)
+                e, get_series_term(arg, ω, h, e, assumptions)
+            end
             if i == 0
                 unwrap_const(_log(t0) + h * exponent) # _log(t0 * ω^exponent), but get the cancelation right.
             else
-                # TODO: refactor this to share code for the "sum of powers of a series" form
-                sm = zero(Field)
-                for k in 1:i # the sum starts at 1
-                    term = i ÷ k
-                    if term * k == i # integral
-                        sm += (
-                            -get_series_term(
-                                arg, ω, h, term + exponent, assumptions
-                            ) / t0
-                        )^k / k
-                    end
-                end
-                # TODO: All these for loops are ugly and error-prone
-                # abstract this all away into a lazy series type to pay of the tech-debt.
-                -sm
+                # log(t0 * ω^exponent * (1 + s)) has the nonconstant part sum -(-s)^k/k
+                r = [
+                    divide(get_series_term(arg, ω, h, exponent + m, assumptions), t0)
+                        for m in 1:i
+                ]
+                series_composition_term(
+                    k -> (isodd(k) ? 1 : -1) // k, r, Field, assumptions
+                )
             end
         elseif op == exp
             i < 0 && return zero(Field)
             arg = only(arguments(expr))
             exponent = get_leading_exponent(arg, ω, h, assumptions)
-            sm = i == 0 ? one(Field) : zero(Field) # k == 0 adds one to the sum
-            if exponent == 0
-                # e^c0 * sum (s-t0)^k/k!
-                # TODO: refactor this to share code for the "sum of powers of a series" form
-                for k in 1:i
-                    term = i ÷ k
-                    if term * k == i # integral
-                        sm += get_series_term(arg, ω, h, term, assumptions)^k / factorial(k) # this could overflow... oh well. It'll error if it does.
-                    end
-                end
-                sm * exp(get_series_term(arg, ω, h, exponent, assumptions))
-            else
-                @assert exponent > 0 # from the theory.
-                # sum s^k/k!
-                for k in 1:i
-                    term = i ÷ k
-                    if term * k == i && term >= exponent # integral and not structural zero
-                        sm += get_series_term(arg, ω, h, term, assumptions)^k / factorial(k) # this could overflow... oh well. It'll error if it does.
-                    end
-                end
-                sm
-            end
+            exponent == 0 || @assert exponent > 0 # from the theory.
+            # e^c0 * sum s^k/k!, where s is the nonconstant part of arg
+            r = [
+                m >= exponent ? get_series_term(arg, ω, h, m, assumptions) : zero(Field)
+                    for m in 1:i
+            ]
+            # this factorial could overflow... oh well. It'll error if it does.
+            sm = series_composition_term(
+                k -> k == 0 ? one(Field) : 1 // factorial(Int128(k)), r, Field, assumptions
+            )
+            exponent == 0 ? sm * exp(get_series_term(arg, ω, h, 0, assumptions)) : sm
         elseif op == ^
             args = arguments(expr)
             @assert length(args) == 2
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                t = i ÷ exponent
-                if t * exponent == i # integral
-                    get_series_term(base, ω, h, t, assumptions)^exponent
-                else
-                    zero(Field)
-                end
+                p = Int(exponent)
+                e = get_leading_exponent(base, ω, h, assumptions)
+                # base = ω^e * (c0 + s), so this is the ω^n coefficient of (c0 + s)^p
+                n = i - p * e
+                n < 0 && return zero(Field) # includes e == Inf, where base is zero
+                c0 = get_series_term(base, ω, h, e, assumptions)
+                r = [get_series_term(base, ω, h, e + m, assumptions) for m in 1:n]
+                series_composition_term(
+                    k -> narrow(binomial(Int128(p), k)) * exact_power(c0, p - k),
+                    r, Field, assumptions;
+                    kmax = p
+                )
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -575,46 +711,51 @@ function get_series_term(
             error("Not implemented: $op")
         end
     elseif isadd(expr)
-        sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
+        sum_coefficients(
+            Any[get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr)],
+            Field, assumptions
+        )
     elseif ismul(expr)
         arg1, arg_rest = Iterators.peel(arguments(expr))
         arg2 = prod(arg_rest)
         exponent1 = get_leading_exponent(arg1, ω, h, assumptions)
         exponent2 = get_leading_exponent(arg2, ω, h, assumptions)
-        sm = zero(Field)
+        terms = Any[]
         for j in exponent1:(i - exponent2)
             t1 = get_series_term(arg1, ω, h, j, assumptions)
             t2 = get_series_term(arg2, ω, h, i - j, assumptions)
-            sm += t1 * t2
+            push!(terms, t1 * t2)
         end
-        sm
+        sum_coefficients(terms, Field, assumptions)
     elseif isdiv(expr)
         args = arguments(expr)
         @assert length(args) == 2
         num, den = args
         num_exponent = get_leading_exponent(num, ω, h, assumptions)
-        den_exponent = get_leading_exponent(den, ω, h, assumptions)
-        den_leading_term = get_series_term(den, ω, h, den_exponent, assumptions)
+        den_exponent, den_leading_term = without_residues(assumptions) do
+            e = get_leading_exponent(den, ω, h, assumptions)
+            e, get_series_term(den, ω, h, e, assumptions)
+        end
         @assert !zero_equivalence(den_leading_term, assumptions)
-        sm = zero(Field)
+        order = i + den_exponent - num_exponent # of the highest term needed from 1/den
+        order < 0 && return zero(Field)
+        # den = den_leading_term * ω^den_exponent * (1 + s) and 1/(1 + s) = sum (-s)^k
+        r = [
+            divide(
+                get_series_term(den, ω, h, den_exponent + m, assumptions),
+                den_leading_term
+            ) for m in 1:order
+        ]
+        terms = Any[]
         for j in num_exponent:(i + den_exponent)
             t_num = get_series_term(num, ω, h, j, assumptions)
-            exponent = i + den_exponent - j
-            # TODO: refactor this to share code for the "sum of powers of a series" form
-            sm2 = exponent == 0 ? one(Field) : zero(Field) # k = 0 adds one to the sum
-            for k in 1:exponent
-                term = exponent ÷ k
-                if term * k == exponent # integral
-                    sm2 += (
-                        -get_series_term(
-                            den, ω, h, term + den_exponent, assumptions
-                        ) / den_leading_term
-                    )^k
-                end
-            end
-            sm += sm2 * t_num
+            isknownzero(t_num) && continue
+            inverse = series_composition_term(
+                k -> iseven(k) ? 1 : -1, r[1:(i + den_exponent - j)], Field, assumptions
+            )
+            push!(terms, inverse * t_num)
         end
-        sm / den_leading_term
+        divide(sum_coefficients(terms, Field, assumptions), den_leading_term)
     else
         error("Unknown Expr type")
     end
@@ -625,7 +766,7 @@ function get_series_term(
     @assert symtype(ω) <: Field || Field <: symtype(ω)
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
-    return i == 0 ? expr : zero(Field)
+    return i == 0 ? exact(expr) : zero(Field)
 end
 
 """
@@ -670,10 +811,13 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         op = operation(expr)
         if op == log
             arg = only(arguments(expr))
-            exponent = get_leading_exponent(arg, ω, h, assumptions)
-            lt = get_series_term(arg, ω, h, exponent, assumptions)
+            exponent, lt = without_residues(assumptions) do
+                e = get_leading_exponent(arg, ω, h, assumptions)
+                e, get_series_term(arg, ω, h, e, assumptions)
+            end
             # ω^0 coeff of log is log(lt)+h*exponent; nonzero unless lt≈1 and exponent==0
-            if !zero_equivalence(lt - one(Field), assumptions) || !iszero(exponent)
+            lt_minus_one = sum_coefficients(Any[lt, -one(Field)], Field, assumptions)
+            if !zero_equivalence(lt_minus_one, assumptions) || !iszero(exponent)
                 0
             else
                 # There will never be a term with power less than 0, and the zero power term
@@ -704,7 +848,10 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
                 for arg in arguments(expr)
         )
         for i in exponent:typemax(Int)
-            sm = sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
+            sm = sum_coefficients(
+                Any[get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr)],
+                Field, assumptions
+            )
             if !zero_equivalence(sm, assumptions)
                 return i
             end
@@ -717,8 +864,11 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         @assert length(args) == 2
         num, den = args
         # The naive answer is actually correct. See the get_series_term implementation for how.
-        get_leading_exponent(num, ω, h, assumptions) -
+        num_exponent = get_leading_exponent(num, ω, h, assumptions)
+        den_exponent = without_residues(assumptions) do
             get_leading_exponent(den, ω, h, assumptions)
+        end
+        num_exponent - den_exponent
     else
         error("Unknown Expr type")
     end
@@ -736,6 +886,25 @@ function _log(x::BasicSymbolic, ω, h)
     iscall(x) && operation(x) == exp && return only(arguments(x))
     x === ω && return h
     return log(x)
+end
+
+# `expand` multiplies integer constants together, and machine integers overflow silently: it
+# would report e.g. `(2x)^64` as zero. Widen them to `BigInt` before testing for zero.
+widen_integers(expr) = expr
+widen_integers(expr::Integer) = big(expr)
+widen_integers(expr::Rational) = big(numerator(expr)) // big(denominator(expr))
+function widen_integers(expr::BasicSymbolic)
+    value = unwrap_const(expr)
+    value isa BasicSymbolic || return widen_integers(value)
+    iscall(expr) || return expr
+    op = operation(expr)
+    op in (+, *) && return op(map(widen_integers, arguments(expr))...)
+    op === (/) && return divide(map(widen_integers, arguments(expr))...)
+    if op === (^)
+        base, exponent = arguments(expr)
+        return widen_integers(base)^unwrap_const(exponent)
+    end
+    return expr
 end
 
 """
@@ -764,7 +933,9 @@ for zero equivalence.
 Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
 """
 function zero_equivalence(expr, assumptions)
-    res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true))
+    res = isknownzero(
+        simplify(widen_integers(strong_log_exp_simplify(expr)), expand = true)
+    )
     push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
     return res
 end
