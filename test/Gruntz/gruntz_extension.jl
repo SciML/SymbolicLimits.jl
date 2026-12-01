@@ -76,6 +76,10 @@ glimit(args...) = limit(args...; gruntz = true)
         @test_throws ErrorException glimit(sin(x) * sin(tiny + x) / x, x, 0)
         @test_throws ErrorException glimit(1 - cos(x), x, big(1) // big(10)^40)
         @test glimit(sin(x) + 2, x, 0)[1] == 2
+        @test_throws ErrorException glimit(Inf * sin(x), x, 0)
+        @test_throws ErrorException glimit((1 // 0) * sin(x), x, 0)
+        @test_throws ErrorException glimit(atan(x), x, 1 // 0)
+        @test_throws MethodError glimit(sin(x), x, SymbolicUtils.Const{SymbolicUtils.SymReal}(Inf))
     end
 
     @testset "symbol identity is preserved" begin
@@ -83,6 +87,9 @@ glimit(args...) = limit(args...; gruntz = true)
         r = glimit(π * x, x, 1)[1]
         @test r === π
         @test isequal(unwrap_const(SymbolicUtils.substitute(r, Dict(π => 3))), 3)
+        @syms im::Real
+        @test_throws ErrorException glimit(sin(im) / im, im, 0)
+        @test_throws ErrorException glimit(cos(im), im, 0)
     end
 
     @testset "opt-in agrees with the native results" begin
@@ -104,6 +111,7 @@ glimit(args...) = limit(args...; gruntz = true)
         @test_throws ArgumentError limit(x, x, 0, :up)
         @test_throws ArgumentError limit(x^2, x, Inf, :right)
         @test_throws ArgumentError glimit(x, x, 0, :up)
+        @test_throws ArgumentError glimit(x, x + 1, 0)
         @test_throws ArgumentError glimit(x^2, x, Inf, :right)
         @test_throws ArgumentError glimit(x^2, x, -Inf, :left)
     end

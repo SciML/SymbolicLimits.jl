@@ -5,9 +5,21 @@ using GruntzLimit: gruntz_limit, GruntzError
 
 const _CONSTANT_NAMES = ("π", "ℯ")
 
+# GruntzLimit reads a leaf named like a complex literal (`im`, `2im`, `1+2im`, after
+# dropping spaces, `*` and outer parentheses) as that literal, not as a variable.
+const _RNUM = raw"\d+(?:\.\d*)?(?:[eE][+-]?\d+)?(?://?\d+)?"
+const _COMPLEX_NAME = Regex("^(?:([+-]?" * _RNUM * ")(?=[+-]))?([+-]?)(" * _RNUM * ")?im\$")
+
+function _complex_literal_name(name)
+    s = replace(name, " " => "", "*" => "")
+    m = match(r"^\((.*)\)$", s)
+    m === nothing || (s = m.captures[1])
+    return match(_COMPLEX_NAME, s) !== nothing
+end
+
 # GruntzLimit evaluates numerically, so inexact constants and free parameters can make its
 # answer conditional or wrong. Only exact constants and the limit variable are accepted.
-_exact(n::Number) = n isa Integer || n isa Rational || (n isa Real && isinf(n))
+_exact(n::Number) = (n isa Integer || n isa Rational) && isfinite(n)
 
 function _supported(expr, var)
     if expr isa Number
@@ -25,6 +37,8 @@ function _supported(expr, var)
     end
     return false
 end
+
+_supported_point(h, var) = (h isa AbstractFloat && isinf(h)) || _supported(h, var)
 
 _big(v) = v isa Real ? BigFloat(v) : v
 
@@ -86,8 +100,10 @@ function _unverifiable_zero(value, expr, var, h)
 end
 
 function SymbolicLimits._gruntz_limit(expr, var, h, side::Symbol)
-    string(var.name) in _CONSTANT_NAMES && return nothing
-    (_supported(expr, var) && _supported(h, var)) || return nothing
+    SymbolicLimits.issym(var) || return nothing
+    name = string(var.name)
+    (name in _CONSTANT_NAMES || _complex_literal_name(name)) && return nothing
+    (_supported(expr, var) && _supported_point(h, var)) || return nothing
     dir = side == :left ? :- : side == :right ? :+ : :both
     value = try
         gruntz_limit(expr, var, h; dir)
