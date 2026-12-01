@@ -135,6 +135,15 @@ end
     # smooth inputs well above rounding noise must not throw either
     @test value(1 / (x^2 - 0.99999999), x, 1.0) ≈ 1.0e8 rtol = 1.0e-6
     @test value(1 / (x^2 - 0.9997f0), x, 1.0f0) ≈ 1 / (1 - Float64(0.9997f0)) rtol = 1.0e-3
+    @test value(1 / (x^2 - 0.5f0), x, 1.0f0) == 2
+    @test value(1 / (x^2 - Float16(0.5)), x, Float16(1)) == 2
+    # the zero test still distinguishes zero from nonzero for small floats
+    @test SymbolicLimits.zero_equivalence((x^2 - 1.0f0) / (x - 1.0f0) - (x + 1.0f0), Set{Any}())
+    @test !SymbolicLimits.zero_equivalence((x^2 - 1.0f0) / (x - 1.0f0) - (x + 2.0f0), Set{Any}())
+    @test !SymbolicLimits.zero_equivalence(0.9997f0 + exp(x) - (1.0f0 - 1 / exp(x))^2, Set{Any}())
+    @test SymbolicLimits.zero_equivalence(
+        (x^2 - Float16(1)) / (x - Float16(1)) - (x + Float16(1)), Set{Any}()
+    )
 end
 
 @testset "Unchanged behavior" begin

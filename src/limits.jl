@@ -1014,6 +1014,34 @@ function surely_nonzero(expr)
     return inner !== nothing && !isone(inner)
 end
 
+is_small_float(value::Number) = value isa Union{Float16, Float32} ||
+    value isa Complex && (is_small_float(real(value)) || is_small_float(imag(value)))
+is_small_float(value) = false
+
+function has_small_float(expr::BasicSymbolic)
+    value = unwrap_const(expr)
+    value isa BasicSymbolic || return is_small_float(value)
+    issym(value) && return false
+    return iscall(value) && any(has_small_float, arguments(value))
+end
+has_small_float(expr) = is_small_float(expr)
+
+# With `Float16`/`Float32` constants, `simplify` can throw in the polynomial gcd
+# of `simplify_fractions` (SymbolicUtils 4.0.0). A fraction is zero exactly when
+# its numerator is, so flattening and expanding the numerator decides without it.
+function zero_by_flattening(expr)
+    simplified = simplify(expr; expand = true, simplify_fractions = false)
+    isknownzero(simplified) && return true
+    simplified isa BasicSymbolic || return false
+    flattened = SymbolicUtils.flatten_fractions(simplified)
+    if isdiv(flattened)
+        num, den = arguments(flattened)
+        isknownzero(SymbolicUtils.expand(den)) && return nothing
+        return isknownzero(SymbolicUtils.expand(num))
+    end
+    return isknownzero(SymbolicUtils.expand(flattened))
+end
+
 """
     zero_equivalence(expr, assumptions)
 
@@ -1040,8 +1068,13 @@ for zero equivalence.
 Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
 """
 function zero_equivalence(expr, assumptions)
-    res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true)) &&
-        !surely_nonzero(expr)
+    simplified_expr = strong_log_exp_simplify(expr)
+    flattened = has_small_float(simplified_expr) ? zero_by_flattening(simplified_expr) :
+        nothing
+    res = (
+        flattened === nothing ?
+            isknownzero(simplify(simplified_expr, expand = true)) : flattened
+    ) && !surely_nonzero(expr)
     if !res
         value = unwrap_const(expr)
         # `log(arg)` is zero exactly when `arg - 1` is; testing that form lets
