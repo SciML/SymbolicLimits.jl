@@ -599,26 +599,43 @@ The coefficient of `ω^n`.
 function series_composition_term(a, r, Field, assumptions; kmax = length(r))
     n = length(r)
     n == 0 && return a(0)
-    lowest = findfirst(!isknownzero, r)
-    lowest === nothing && return zero(Field)
+    support = findall(!isknownzero, r)
+    isempty(support) && return zero(Field)
     # `power[m]` is the coefficient of ω^m in s^k. Every product that contributes to it must
     # be included: it is not just `r[m ÷ k]^k`.
     power = r
     terms = Any[]
-    for k in 1:min(n ÷ lowest, kmax) # higher powers of s start above ω^n
+    for k in 1:min(n ÷ first(support), kmax) # higher powers of s start above ω^n
         if k > 1
-            power = [
-                sum_coefficients(
-                    Any[
-                        mul(power[j], r[m - j]) for j in 1:(m - 1)
-                            if !isknownzero(power[j]) && !isknownzero(r[m - j])
-                    ], Field, assumptions
-                ) for m in 1:n
-            ]
+            products = [Any[] for _ in 1:n]
+            for j in findall(!isknownzero, power), l in support
+                j + l <= n && push!(products[j + l], mul(power[j], r[l]))
+            end
+            power = [sum_coefficients(terms_m, Field, assumptions) for terms_m in products]
         end
         isknownzero(power[n]) || push!(terms, mul(a(k), power[n]))
     end
     return sum_coefficients(terms, Field, assumptions)
+end
+
+# The exponent `k` if `expr` is `c*ω^k` with `c` free of `ω`, otherwise `nothing`
+function monomial_exponent(expr, ω)
+    value = unwrap_const(expr)
+    value isa BasicSymbolic || return 0
+    issym(value) && return Int(value.name == ω.name)
+    iscall(value) || return 0
+    op = operation(value)
+    args = arguments(value)
+    if op === (^) && unwrap_const(args[2]) isa Integer
+        k = monomial_exponent(args[1], ω)
+        return k === nothing ? nothing : k * Int(unwrap_const(args[2]))
+    end
+    exponents = [monomial_exponent(arg, ω) for arg in args]
+    any(isnothing, exponents) && return nothing
+    op === (*) && return sum(exponents)
+    op === (/) && return exponents[1] - exponents[2]
+    op === (+) && return allequal(exponents) ? first(exponents) : nothing
+    return all(iszero, exponents) ? 0 : nothing
 end
 
 """
@@ -652,6 +669,12 @@ function get_series_term(
     @assert symtype(ω) <: Field || Field <: symtype(ω)
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
+
+    # `c*ω^k` has no coefficient but the `k`th. Answering that here matters: `log`, `exp`,
+    # powers and quotients ask for every coefficient up to `i`, and working out each zero by
+    # recursion slows the search for a leading term by a further factor of `i`.
+    monomial = monomial_exponent(expr, ω)
+    monomial === nothing || i == monomial || return zero(Field)
 
     if isconstant(expr)
         return get_series_term(unwrap_const(expr), ω, h, i, assumptions)
@@ -734,8 +757,15 @@ function get_series_term(
         arg2 = prod(arg_rest)
         exponent1 = get_leading_exponent(arg1, ω, h, assumptions)
         exponent2 = get_leading_exponent(arg2, ω, h, assumptions)
+        orders = exponent1:(i - exponent2)
+        # a factor that is a single term contributes at one order only
+        k1, k2 = monomial_exponent(arg1, ω), monomial_exponent(arg2, ω)
+        single = k1 !== nothing ? k1 : k2 !== nothing ? i - k2 : nothing
+        if single !== nothing && !isempty(orders)
+            orders = filter(==(single), orders)
+        end
         terms = Any[]
-        for j in exponent1:(i - exponent2)
+        for j in orders
             t1 = get_series_term(arg1, ω, h, j, assumptions)
             t2 = get_series_term(arg2, ω, h, i - j, assumptions)
             push!(terms, mul(t1, t2))
@@ -753,6 +783,10 @@ function get_series_term(
         @assert !zero_equivalence(den_leading_term, assumptions)
         order = i + den_exponent - num_exponent # of the highest term needed from 1/den
         order < 0 && return zero(Field)
+        if monomial_exponent(den, ω) !== nothing # dividing by a single term only shifts
+            term = get_series_term(num, ω, h, i + den_exponent, assumptions)
+            return divide(isknownzero(term) ? zero(Field) : term, den_leading_term)
+        end
         # den = den_leading_term * ω^den_exponent * (1 + s) and 1/(1 + s) = sum (-s)^k
         r = [
             divide(
