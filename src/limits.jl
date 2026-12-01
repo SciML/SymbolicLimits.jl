@@ -692,13 +692,17 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             # ω^0 coeff of log is log(lt)+h*exponent; nonzero unless lt≈1 and exponent==0
             if !zero_equivalence(lt - one(Field), assumptions) || !iszero(exponent)
                 0
+            elseif zero_equivalence(arg - one(Field), assumptions)
+                Inf
             else
                 # There will never be a term with power less than 0, and the zero power term
                 # is log(T0) which is handled above.
-                findfirst(
-                    i -> !zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions),
-                    1:typemax(Int)
-                )
+                for i in 1:typemax(Int)
+                    if !zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions)
+                        return i
+                    end
+                    i > 1 + 1000 && error("This is likely due to known zero_equivalence bugs")
+                end
             end
         elseif op == exp
             0

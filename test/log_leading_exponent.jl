@@ -14,3 +14,6 @@ using Test
 
 # lim_{u→∞} log(1 + 1/u) = log(1) = 0
 @test limit(log(1 + 1 / u), u, Inf)[1] == 0
+
+# (u + 1)^2 - u^2 - 2u is identically 1, so this is log(1) = 0; it must not hang
+@test limit(log((u + 1)^2 - u^2 - 2u), u, Inf)[1] == 0
