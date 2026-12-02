@@ -43,6 +43,9 @@ The package implements the Gruntz algorithm (1996), which handles limits by:
 3. Computing series expansions around the most varying terms
 4. Extracting leading coefficients and exponents
 
+See [Opt-in Gruntz backend](@ref) for trigonometric and special functions,
+fractional powers, and finite symbolic points.
+
 ## API Reference
 
 ```@docs

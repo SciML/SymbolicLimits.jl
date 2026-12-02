@@ -6,10 +6,12 @@ using SymbolicUtils: @syms
 export limit
 
 include("limits.jl")
+include("gruntz/Gruntz.jl")
+include("gruntz_backend.jl")
 const _AUTO = :__0x6246e6c6ad56df8113c7eb80b2a84080__
 
 """
-    limit(expr, var, h[, side::Symbol]) -> Tuple
+    limit(expr, var, h[, side::Symbol]; gruntz::Bool = false)
 
 Compute the symbolic limit of `expr` as `var` approaches `h`.
 
@@ -22,11 +24,19 @@ Compute the symbolic limit of `expr` as `var` approaches `h`.
     When omitted, the function computes a two-sided finite limit and uses the only meaningful
     direction for `Inf` and `-Inf`.
 
+# Keywords
+
+  - `gruntz`: Select the bundled Gruntz backend, adapted from jverzani and contributors'
+    GruntzLimit.jl. It handles additional operations and finite symbolic points. If it
+    cannot compute a limit, the existing algorithm is used. It throws `ArgumentError`
+    when the backend determines that a limit does not exist.
+
 # Returns
 
 A tuple `(value, assumptions)`, where `value` is the computed limit and `assumptions` is a
 `Set` of symbolic propositions used by the zero-equivalence heuristic. The result is valid
-when every proposition in `assumptions` holds.
+when every proposition in `assumptions` holds. Successful Gruntz results have an empty
+assumption set. Results with free parameters can be generic.
 
 # Throws
 
@@ -51,10 +61,18 @@ julia> limit(1 / x, x, 0, :left)[1]
 """
 function limit end
 
-limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
-limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
-function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
+limit(expr, var::BasicSymbolic, h; gruntz::Bool = false) = limit(expr, var, h, _AUTO; gruntz)
+limit(expr, var::BasicSymbolic, h, side::Symbol; gruntz::Bool = false) = expr
+function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol; gruntz::Bool = false)
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
+    if gruntz
+        result = _bundled_gruntz_limit(expr, var, h, side)
+        result === nothing || return result
+    end
+    return _existing_limit(expr, var, h, side)
+end
+
+function _existing_limit(expr, var, h, side)
     return if isinf(h)
         if signbit(h)
             side ∈ (:right, _AUTO) ||
