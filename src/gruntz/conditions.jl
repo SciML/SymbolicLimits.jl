@@ -598,7 +598,7 @@ end
 
 # For positive A and B, log(A) - log(B) - k vanishes exactly when A - exp(k)*B does.
 function log_difference_residual(s::Sum)
-    length(s.t) in (2, 3) || return nothing
+    length(s.t) == 2 + haskey(s.t, ONEMONO) || return nothing
     a = b = nothing
     for (m, c) in s.t
         isempty(m.fs) && continue
@@ -608,12 +608,13 @@ function log_difference_residual(s::Sum)
         arg = f.args[1]::Sum
         structural_sign(arg) == 1 || return nothing
         if c > 0
+            a === nothing || return nothing
             a = arg
         else
+            b === nothing || return nothing
             b = arg
         end
     end
-    (a === nothing || b === nothing) && return nothing
     k = -get(s.t, ONEMONO, zero(Q))
     return subS(a, mulS(mkexp(constS(k)), b))
 end

@@ -124,3 +124,17 @@ end
     coefficient = exact(log, 1 + exact(exp, 3)) - exact(log, 1 + exact(exp, -3)) - 3
     @test glimit(x * coefficient, x, Inf) == (0, Set{Any}())
 end
+
+@testset "Sums of logarithms" begin
+    e = exact(exp, 1)
+    d = 1 + e
+    a = 1 + 1 / d + e / d
+    log_a, log_two, log_three, log_seven = exact.(log, (a, 2, 3, 7))
+
+    @test glimit(x * (log_a - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test glimit(x * (log_a + log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test glimit(x * (log_a - log_two + log_three), x, Inf) == (Inf, Set{Any}())
+    @test glimit(x * (log_a + log_three - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test glimit(x * (2log_a - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test glimit(x * (log_a + log_three - exact(log, 6)), x, Inf) == (0, Set{Any}())
+end
