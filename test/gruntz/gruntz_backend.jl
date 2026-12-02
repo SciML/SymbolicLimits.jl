@@ -1,4 +1,4 @@
-import SymbolicLimits: limit
+import SymbolicLimits: SymbolicLimits, limit
 using SymbolicUtils: @syms, BasicSymbolic
 using TermInterface: maketerm
 using SpecialFunctions: erf
@@ -95,6 +95,15 @@ end
     @test glimit(1 / (x - 1), x, 1.0, :right)[1] == Inf
 end
 
+@testset "Fractional powers at finite points" begin
+    @test glimit(x^(1 // 2), x, 4, :right) == (2, Set{Any}())
+    for p in (0.0001, 0.1)
+        power, assumptions = glimit(x^p, x, 2, :right)
+        @test isempty(assumptions)
+        @test Float64(power) == 2.0^p
+    end
+end
+
 @testset "Small symbolic coefficients" begin
     tiny_point = exact(exp, -200)
     c = exact(Base.sin, tiny_point)
@@ -108,5 +117,10 @@ end
 
     residual = c - tiny_point
     @test_throws r"Not implemented: sin" glimit(residual * x, x, Inf)
-    @test_throws r"Not implemented: sign" glimit(1 + residual * sign(x), x, 0, :both)
+    @test SymbolicLimits._bundled_gruntz_limit(1 + residual * sign(x), x, 0, :both) === nothing
+end
+
+@testset "Exact logarithmic cancellation" begin
+    coefficient = exact(log, 1 + exact(exp, 3)) - exact(log, 1 + exact(exp, -3)) - 3
+    @test glimit(x * coefficient, x, Inf) == (0, Set{Any}())
 end

@@ -587,8 +587,35 @@ end
 # #6843, #6364), which neither the linear reasoning nor, with a parameter, the numeric
 # test sees.
 function ident_zero(s::Sum)
+    difference = log_difference_residual(s)
+    if difference !== nothing
+        iszero(difference) && return true
+        s = difference
+    end
     r = rational_form(s)
-    return r !== nothing && isempty(r[1].t)
+    return r !== nothing && iszero(r[1])
+end
+
+# For positive A and B, log(A) - log(B) - k vanishes exactly when A - exp(k)*B does.
+function log_difference_residual(s::Sum)
+    length(s.t) in (2, 3) || return nothing
+    a = b = nothing
+    for (m, c) in s.t
+        isempty(m.fs) && continue
+        (abs(c) == 1 && length(m.fs) == 1) || return nothing
+        f, e = only(m.fs)
+        (f.kind === :fun && f.head === :log && isone(e)) || return nothing
+        arg = f.args[1]::Sum
+        structural_sign(arg) == 1 || return nothing
+        if c > 0
+            a = arg
+        else
+            b = arg
+        end
+    end
+    (a === nothing || b === nothing) && return nothing
+    k = -get(s.t, ONEMONO, zero(Q))
+    return subS(a, mulS(mkexp(constS(k)), b))
 end
 
 # s with the denominators of its rational form (see `rational_form`) that are polynomials

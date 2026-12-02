@@ -166,6 +166,13 @@ end
 
 # integer powers of a rational constant larger than this are kept as powers
 const MAX_INT_POW = 100_000
+
+function root_degree_bound(c::Q)
+    n, d = numerator(c), denominator(c)
+    # A non-unit k-th power has at least k + 1 bits.
+    return min(MAX_INT_POW, ndigits(isone(n) ? d : n; base = 2) - 1)
+end
+
 function ratpow(c::Q, e::Q)
     if isone(denominator(e))
         n = numerator(e)
@@ -174,11 +181,14 @@ function ratpow(c::Q, e::Q)
         return c^Int(n)
     end
     c < 0 && throw(GruntzError("complex power of a negative number", :undefined))
-    p, d = Int(numerator(e)), Int(denominator(e))
-    rn = iroot(numerator(c), d)
-    rd = iroot(denominator(c), d)
+    isone(c) && return c
+    p, d = numerator(e), denominator(e)
+    (abs(p) <= MAX_INT_POW && d <= root_degree_bound(c)) || return nothing
+    degree = Int(d)
+    rn = iroot(numerator(c), degree)
+    rd = iroot(denominator(c), degree)
     (rn === nothing || rd === nothing) && return nothing
-    return (rn // rd)^p
+    return (rn // rd)^Int(p)
 end
 
 # (a^e)^q for a fractional q is a^(e q) only for a > 0; for an even e it is |a|^(e q),
@@ -239,8 +249,8 @@ _undecided_even(a::Atom, e::Q, q::Q) = isone(denominator(e)) && iseven(numerator
 # c^q = (c^(1/k))^(k q) for the largest k dividing q's denominator with c a perfect
 # k-th power: 4^(1/4) = 2^(1/2)
 function rootreduce(c::Q, q::Q)
-    d = Int(denominator(q))
-    for k in (d - 1):-1:2
+    d = denominator(q)
+    for k in Int(min(d - 1, root_degree_bound(c))):-1:2
         d % k == 0 || continue
         rn, rd = iroot(numerator(c), k), iroot(denominator(c), k)
         (rn === nothing || rd === nothing) || return rn // rd, q * k
