@@ -768,3 +768,25 @@ function zero_equivalence(expr, assumptions)
     push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
     return res
 end
+
+"""
+    limits_equal(left, right, assumptions)
+
+Determine whether the one-sided limit values `left` and `right` are provably
+equal, recording any zero-equivalence assumption in `assumptions`.
+
+Finite values are compared by testing `left - right` for zero equivalence.
+That test cannot be used when either value is infinite, because the
+difference of two equal infinities is `NaN`: infinite values are equal only
+when both are the same infinity.
+"""
+function limits_equal(left, right, assumptions)
+    left_value = unwrap_const(SymbolicUtils.unwrap(left))
+    right_value = unwrap_const(SymbolicUtils.unwrap(right))
+    if (left_value isa Number && isinf(left_value)) ||
+            (right_value isa Number && isinf(right_value))
+        return left_value isa Number && right_value isa Number &&
+            isequal(left_value, right_value)
+    end
+    return zero_equivalence(left - right, assumptions)
+end
