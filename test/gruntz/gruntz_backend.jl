@@ -1,8 +1,15 @@
-using SymbolicLimits: limit
-using SymbolicUtils: @syms
+import SymbolicLimits: limit
+using SymbolicUtils: @syms, BasicSymbolic
 using TermInterface: maketerm
 using SpecialFunctions: erf
 using Test
+
+module CustomTrig
+    sin(t::Real) = 2t
+end
+
+struct DownstreamExpression end
+limit(::DownstreamExpression, ::BasicSymbolic, h, side::Symbol) = :downstream
 
 @syms x::Real a::Real
 glimit(args...) = limit(args...; gruntz = true)
@@ -10,7 +17,7 @@ exact(op, args...) = maketerm(typeof(x), op, Any[args...], nothing)
 
 @testset "Finite limits and directions" begin
     # Taylor coefficients at zero and the usual derivative of erf.
-    @test glimit(sin(x) / x, x, 0) == (1, Set())
+    @test glimit(Base.sin(x) / x, x, 0) == (1, Set())
     @test glimit((1 - cos(x)) / x^2, x, 0)[1] == 1 // 2
     @test glimit(atan(x) / x, x, 0)[1] == 1
     @test glimit(erf(x), x, Inf)[1] == 1
@@ -42,6 +49,21 @@ end
 end
 
 @testset "Opt-in, fallback, and validation" begin
+    custom = exact(CustomTrig.sin, x) / x
+    default_error = try
+        limit(custom, x, 0)
+    catch err
+        err
+    end
+    @test default_error isa ErrorException
+    @test_throws default_error glimit(custom, x, 0)
+    @test_throws MethodError glimit(Base.sin(x), x, exact(CustomTrig.sin, 1))
+
+    downstream = DownstreamExpression()
+    @test limit(downstream, x, 0, :right) === :downstream
+    @test limit(downstream, x, 0) === :downstream
+    @test limit(downstream, x, 0; gruntz = false) === :downstream
+
     @test_throws r"Not implemented: sin" limit(sin(x) / x, x, 0)
     @test_throws r"Not implemented: sin" limit(sin(x) / x, x, 0; gruntz = false)
     @test glimit(3, x, 0) == 3
@@ -59,15 +81,32 @@ end
     @test_throws r"Not implemented: sin" glimit((a - 1) * sin(1 / x), x, 0)
 end
 
-@testset "Typed leaves and finite-point zero checking" begin
+@testset "Typed leaves and finite points" begin
     @syms im::Real __gruntz_w__::Real y
     @test glimit(sin(im) / im, im, 0)[1] == 1
     @test glimit(sin(y) / y, y, 0)[1] == 1
     @test glimit(sin(__gruntz_w__) / __gruntz_w__, __gruntz_w__, 0)[1] == 1
     @test glimit(floor(x), x, 1, :left)[1] == 0
 
-    # sin(exp(-200)) is positive, despite being below the backend's numerical
-    # zero threshold. The symbolic point must also go through the zero check.
+    for p in (prevfloat(1.0), nextfloat(1.0))
+        @test glimit(1 / (x - 1), x, p, :right)[1] == inv(p - 1)
+        @test glimit(1 / (x - p), x, 1.0, :right)[1] == inv(1.0 - p)
+    end
+    @test glimit(1 / (x - 1), x, 1.0, :right)[1] == Inf
+end
+
+@testset "Small symbolic coefficients" begin
     tiny_point = exact(exp, -200)
-    @test_throws MethodError glimit(sin(x), x, tiny_point)
+    c = exact(Base.sin, tiny_point)
+    @test isequal(glimit(Base.sin(x), x, tiny_point)[1], exact(Base.sin, exact(exp, 1)^(-200)))
+    @test glimit(c * x, x, Inf)[1] == Inf
+    @test_throws ArgumentError glimit(1 + c * sign(x), x, 0, :both)
+
+    exact_zero = exact(Base.sin, exact(identity, π))
+    @test glimit(exact_zero * x, x, Inf)[1] == 0
+    @test glimit(1 + exact_zero * sign(x), x, 0, :both)[1] == 1
+
+    residual = c - tiny_point
+    @test_throws r"Not implemented: sin" glimit(residual * x, x, Inf)
+    @test_throws r"Not implemented: sign" glimit(1 + residual * sign(x), x, 0, :both)
 end

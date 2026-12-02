@@ -31,6 +31,12 @@ struct FreeSymbol <: Exception
     h::Any
 end
 
+function resolved_numeric_sign(v)
+    isfinite(v) && abs(v) >= big"1e-60" ||
+        throw(GruntzError("cannot resolve the sign of a numerical residual"))
+    return v > 0 ? 1 : -1
+end
+
 function leaf_big(h)
     h isa Real && return BigFloat(h)
     if h isa Function            # a callable leaf answers without an exception
@@ -81,7 +87,12 @@ function numval(a::Atom)
     elseif a.kind === :base
         return numval(a.args[1]::Sum)
     end
-    v = numval(a.args[1]::Sum)
+    u = a.args[1]::Sum
+    if a.head === :sign
+        sg = structural_sign(u)
+        sg === nothing || return BigFloat(sg)
+    end
+    v = numval(u)
     if a.head in (:besselk, :kaux)
         ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
         k = SpecialFunctions.besselk(ν, t)
@@ -116,7 +127,7 @@ function numval(a::Atom)
         a.head === :erfs ? SpecialFunctions.erfcx(v) : a.head === :gamma ? SpecialFunctions.gamma(v) :
         a.head in keys(F64_FUNS) ? BigFloat(F64_FUNS[a.head](Float64(v))) :
         a.head === :lgrem ? SpecialFunctions.loggamma(v) - ((v - 1 / 2) * log(v) - v + log(2 * big(π)) / 2) : a.head === :abs ? abs(v) : a.head === :floor ? floor(v) : a.head === :fracpart ? v - floor(v) :
-        a.head === :sign ? (abs(v) < big"1e-60" ? zero(v) : sign(v)) :   # zero as `csign` decides
+        a.head === :sign ? BigFloat(resolved_numeric_sign(v)) :
         a.head === :clausen2 ? clausen2_big(v) : a.head === :li2 ? li2_big(v) :
         a.head === :lambertw ? lambertw_big(v) : a.head === :wexp ? wexp_big(v) :
         a.head === :cos ? cos(v) : throw(GruntzError("cannot evaluate $(a.head)"))

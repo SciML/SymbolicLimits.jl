@@ -575,8 +575,7 @@ function resolve_besselk(u::Sum, ν::Sum, x::Atom)
 end
 
 # floor(u) for x -> +oo, u tending to a finite L: floor(L) when L is not an integer;
-# when it is, L or L - 1 as u approaches it from above or below (a jump). A constant
-# that is numerically an integer (as `csign` decides zero) is taken to be one. A
+# when it is, L or L - 1 as u approaches it from above or below (a jump). A
 # constant u with a parameter stays as a `floor` atom; a limit L with a parameter
 # is an error, as whether it is an integer cannot be decided.
 function resolve_floor(u::Sum, x::Atom)

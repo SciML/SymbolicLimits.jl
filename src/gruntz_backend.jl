@@ -1,4 +1,5 @@
 using ScopedValues: ScopedValue, with
+import SpecialFunctions
 
 const _GRUNTZ_SYMBOLS = ScopedValue{Dict{BasicSymbolic, Int}}()
 
@@ -14,6 +15,13 @@ Gruntz.leaf_number(t::BasicSymbolic) = isconstant(t) ? Gruntz.from_number(unwrap
 Gruntz.complex_leaf(t::BasicSymbolic) = isconstant(t) ? Gruntz.complex_leaf(unwrap_const(t)) : nothing
 Gruntz.surely_free(t::BasicSymbolic) = issym(t)
 
+function _gruntz_operation(op)
+    op isa Function || return false
+    name = nameof(op)
+    return (isdefined(Base, name) && getfield(Base, name) === op) ||
+        (isdefined(SpecialFunctions, name) && getfield(SpecialFunctions, name) === op)
+end
+
 function _gruntz_compatible(t, forbidden = nothing)
     return t isa Union{Integer, Rational, AbstractFloat, AbstractIrrational, Complex} && isfinite(t)
 end
@@ -26,7 +34,7 @@ function _gruntz_compatible(t::BasicSymbolic, forbidden = nothing)
     elseif isconstant(t)
         return _gruntz_compatible(unwrap_const(t))
     end
-    return iscall(t) && operation(t) isa Function &&
+    return iscall(t) && _gruntz_operation(operation(t)) &&
         all(arg -> _gruntz_compatible(arg, forbidden), arguments(t))
 end
 
@@ -85,9 +93,7 @@ function _discontinuous_call(expr)
     )
 end
 
-# Gruntz may round a tiny coefficient to zero. Substitute the point symbolically
-# before asking whether the expression there vanishes. This preserves exact
-# cancellations such as cos(π/2) and also checks compound symbolic points.
+# Check a zero limit against symbolic substitution at a finite point when defined.
 function _nonzero_at_point(expr, var, point)
     _discontinuous_call(expr) && return false
     xa = Gruntz.leafatom(var)

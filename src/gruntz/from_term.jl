@@ -31,7 +31,7 @@ function from_number(t)
     end
     if t isa AbstractFloat
         isfinite(t) || throw(GruntzError("non-finite number in expression"))
-        return constS(rationalize(BigInt, t))
+        return constS(Q(t))
     end
     t isa Complex && (
         iszero(imag(t)) ? (return from_number(real(t))) :

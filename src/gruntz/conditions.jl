@@ -493,15 +493,43 @@ function poly_signs(s::Sum)
     return sort!(unique!(out))
 end
 
-# c times a product of exp atoms, π and powers of positive rational constants: never
-# zero, however small (exp(-x) at x = 1000 is below the numeric zero test)
-function positive_mono(s::Sum)
-    length(s.t) == 1 || return false
-    m = first(keys(s.t))
-    return all(m.fs) do (a, _)
-        a === PI_ATOM || (a.kind === :fun && a.head === :exp) ||
-            (a.kind === :base && (r = ratconst(a.args[1]::Sum); r !== nothing && r > 0))
+function structural_sign(s::Sum)
+    sg = 0
+    for (m, c) in s.t
+        term_sign = Int(sign(c))
+        for (a, _) in m.fs
+            structurally_positive(a) || return nothing
+        end
+        sg in (0, term_sign) || return nothing
+        sg = term_sign
     end
+    return sg
+end
+
+function structurally_positive(a::Atom)
+    a === PI_ATOM && return true
+    a.kind === :base && return structural_sign(a.args[1]::Sum) == 1
+    a.kind === :fun || return false
+    a.head === :exp && return true
+    a.head === :sin || return false
+    u = a.args[1]::Sum
+    return structural_sign(u) == 1 && below_pi(u)
+end
+
+function below_pi(u::Sum)
+    q = get(u.t, PI_MONO, zero(Q))
+    q < 1 || return false
+    bound = zero(Q)
+    for (m, c) in u.t
+        m == PI_MONO && continue
+        all(m.fs) do (a, e)
+            a.kind === :fun && a.head === :exp &&
+                structural_sign(a.args[1]::Sum) in (0, -sign(e))
+        end || return false
+        bound += max(c, zero(Q))
+    end
+    # The remaining terms are bounded by their coefficients, and π > 3.
+    return bound <= 3 * (1 - q)
 end
 
 # The constant s, free of x, as N * prod(d_i^-k_i): the integer powers of sums d_i in it
@@ -635,19 +663,23 @@ function polydiv_exact(N::Sum, d::Sum)
     return out
 end
 
-function csign(s::Sum)::Int
-    isempty(s.t) && return 0
-    r = ratconst(s)
-    r !== nothing && return Int(sign(r))
-    positive_mono(s) && return Int(sign(first(values(s.t))))
-    ident_zero(s) && return 0
+function approximate_constant_sign(s::Sum)
     v = try
         numval(s)
     catch err
-        err isa FreeSymbol || throw(GruntzError("cannot evaluate constant $(skey(s))"))
-        nothing
+        err isa FreeSymbol && return nothing
+        err isa GruntzError && rethrow()
+        throw(GruntzError("cannot evaluate constant $(skey(s))"))
     end
-    v === nothing || return abs(v) < big"1e-60" ? 0 : (v > 0 ? 1 : -1)
+    return resolved_numeric_sign(v)
+end
+
+function csign(s::Sum)::Int
+    sg = structural_sign(s)
+    sg === nothing || return sg
+    ident_zero(s) && return 0
+    sg = approximate_constant_sign(s)
+    sg === nothing || return sg
     ps = possible_signs(s)
     isempty(ps) && throw(GruntzError("the conditions on the parameters are contradictory"))
     CONTEXT[].cases || length(ps) == 1 || filter!(!=(0), ps)   # generic values: nonzero
@@ -655,20 +687,12 @@ function csign(s::Sum)::Int
 end
 
 # Whether the constant `s` is zero: true, false, or the `NeedSign` to throw when the
-# context does not decide it. A numerically zero constant is a zero the simplifier
-# did not recognise. A constant with parameters is taken to be nonzero, except when
-# splitting into cases.
+# context does not decide it. An unresolved numeric sign raises `GruntzError`.
 function zerostate(s::Sum)
-    isempty(s.t) && return true
-    positive_mono(s) && return false
+    sg = structural_sign(s)
+    sg === nothing || return iszero(sg)
     ident_zero(s) && return true
-    v = try
-        numval(s)
-    catch err
-        err isa FreeSymbol || return false
-        nothing
-    end
-    v === nothing || return abs(v) < big"1e-60"
+    approximate_constant_sign(s) === nothing || return false
     if !CONTEXT[].cases
         # p - |p| vanishes for every p ≥ 0, not at isolated values: not generic, so the
         # sign of p is needed (√((M+1)²) = |M+1|, SymPy #23525)

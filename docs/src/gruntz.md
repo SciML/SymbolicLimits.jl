@@ -34,8 +34,9 @@ left-hand limit of `sqrt(x)` at zero is zero under this convention.
 A successful Gruntz call returns `(value, Set{Any}())`. Values involving free
 parameters can be generic. For example, a result containing `a / b` requires
 `b ≠ 0`. Substitute any exceptional parameter values into the input before
-taking the limit. The bundled implementation uses numerical heuristics to
-decide some signs and zeros.
+taking the limit. The bundled implementation decides exact zeros symbolically
+and uses numerical estimates for some signs. If a required sign or zero test
+remains unresolved, `limit` falls back to the existing algorithm.
 
 When Gruntz determines that the limit does not exist, `limit` throws an
 `ArgumentError`. When the backend encounters an unsupported operation or

@@ -61,7 +61,9 @@ julia> limit(1 / x, x, 0, :left)[1]
 """
 function limit end
 
-limit(expr, var::BasicSymbolic, h; gruntz::Bool = false) = limit(expr, var, h, _AUTO; gruntz)
+function limit(expr, var::BasicSymbolic, h; gruntz::Bool = false)
+    return gruntz ? limit(expr, var, h, _AUTO; gruntz) : limit(expr, var, h, _AUTO)
+end
 limit(expr, var::BasicSymbolic, h, side::Symbol; gruntz::Bool = false) = expr
 function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol; gruntz::Bool = false)
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))

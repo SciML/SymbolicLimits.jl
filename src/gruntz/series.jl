@@ -931,11 +931,8 @@ function series(s::Sum, w::Atom, logw::Sum, P::Q, x::Atom)::PS
     return acc
 end
 
-# A coefficient free of x whose value is zero (to the precision `csign` uses) is
-# a zero the simplifier did not recognise; taking it as the leading coefficient
-# would give a wrong limit. When splitting into cases, coefficients with parameters
-# are tested too (see `zerostate`); one with x is zero when the constant
-# coefficient of each of its x-parts is.
+# When splitting into cases, an expression in x is zero if every group of terms
+# sharing the same factors in x has a zero constant coefficient.
 function numzero(s::Sum, x::Atom)
     if !hasleaf(s, x.key)
         z = zerostate(s)
@@ -959,9 +956,6 @@ end
 # are tested, and dropped when zero
 function dropzeros(a::PS)
     if !CONTEXT[].cases
-        # outside cases a leading p - |p| is tested (see `zerostate`), and a leading
-        # constant that is numerically zero is dropped: cos(c) for a c equal to π/2 that
-        # the simplifier does not reduce (cos(4πx - x/3) at x = 3π/(24π - 2))
         while !isempty(a.c)
             v = val(a)
             numzero(a.c[v], CONTEXT[].x) === true || break
@@ -981,10 +975,7 @@ end
 # at 256), so going further only delays the error.
 const LEADTERM_MAXP = Q(64)
 
-# Terms grouped by their factors in x or w whose constant coefficient is numerically 0
-# (a zero the simplifier does not see, such as L/L - 1 with L = log(5) - log(2) - log(3),
-# from powers u^u with like exponents, SymPy #13332) are dropped. Outside cases, and only
-# for coefficients without parameters (see `zerostate`).
+# Drop zero coefficients after grouping terms by their factors in x and w.
 function drop_zero_groups(f::Sum, w::Atom, x::Atom)
     CONTEXT[].cases && return f
     length(f.t) > 1 || return f
