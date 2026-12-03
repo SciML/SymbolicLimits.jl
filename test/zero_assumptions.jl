@@ -1,5 +1,5 @@
 using SymbolicLimits, SymbolicUtils, Test
-using TermInterface: operation, arguments
+using TermInterface: operation, arguments, iscall
 
 @testset "zero-equivalence assumptions" begin
     @syms x::Real
@@ -20,7 +20,10 @@ using TermInterface: operation, arguments
     @test isequal(first(arguments(predicate)), x)
     for (value, expected) in ((1, true), (0, false))
         substituted = substitute(predicate, Dict(x => value))
-        @test operation(substituted)(unwrap_const.(arguments(substituted))...) === expected
+        result = iscall(substituted) ?
+            operation(substituted)(unwrap_const.(arguments(substituted))...) :
+            unwrap_const(substituted)
+        @test result === expected
     end
 
     assumptions = Set{Any}()
