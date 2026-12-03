@@ -24,3 +24,10 @@ limit(x, x, 0)[1] == 0
 # the right) must throw rather than return one of the two sides.
 @syms a::Real b::Real
 @test_throws ArgumentError limit(a + (b - a) * exp(1 / x) / (1 + exp(1 / x)), x, 0)
+
+@testset "Finite limits with a Float64 variable" begin
+    @syms xf::Float64
+    for expr in (xf^2, exp(log(xf^2))), side in (:right, :left, :both)
+        @test limit(expr, xf, 0, side)[1] == 0
+    end
+end

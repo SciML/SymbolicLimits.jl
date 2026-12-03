@@ -53,7 +53,7 @@ function limit end
 
 limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
-function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
+function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) where {T}
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
     return if isinf(h)
         if signbit(h)
@@ -66,14 +66,17 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
             limit_inf(expr, var)
         end
     else
+        # The transformed expression can contain both integer coefficients and floating-point terms.
+        axis = symtype(var) <: AbstractFloat ? SymbolicUtils.Sym{T}(gensym(); type = Real) : var
+        step = 1 / axis
         if side == :left
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis)
         elseif side == :right
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis)
         else
             @assert side ∈ (:both, _AUTO)
-            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
-            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
+            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis)
+            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis)
             limits_equal(left[1], right[1], left[2]) ||
                 throw(ArgumentError("The left sided limit ($(left[1])) and right sided limit ($(right[1])) are not equal"))
             right[1], union(left[2], right[2])
