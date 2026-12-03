@@ -17,9 +17,13 @@ let
     @test_broken limit(exp(csc(x)) / exp(cot(x)), x, 0)[1] == 1
 end
 
-@testset "irrational constants" begin
+@testset "standalone irrational constant" begin
     @syms x::Real
     @test limit(SymbolicUtils.term(identity, pi; type = Real), x, Inf)[1] === pi
+end
+
+@testset "irrational constants" begin
+    @syms x::Real
     for (expr, point, expected) in (
             (pi * x, Inf, Inf),
             (pi * x, -Inf, -Inf),
