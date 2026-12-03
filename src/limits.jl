@@ -92,43 +92,47 @@ function limit_inf(expr, x::BasicSymbolic)
     return limit, assumptions
 end
 
-function is_log_argument_rational(expr, x, expanded, monomial = false)
-    type = symtype(expr)
-    (type === Number || type <: Real) || return false
-    issym(expr) && return expr === x
+function log_monomial_degree_sign(expr, x)
+    expr === x && return (1, 1)
     if isconstant(expr)
         value = unwrap_const(expr)
-        return value isa Real && isfinite(value)
+        value isa Real && isfinite(value) && !iszero(value) || return nothing
+        return (0, signbit(value) ? -1 : 1)
     end
-    args = arguments(expr)
-    if isadd(expr)
-        return !monomial && all(arg -> is_log_argument_rational(arg, x, expanded), args)
-    elseif ismul(expr)
-        return all(arg -> is_log_argument_rational(arg, x, expanded, monomial), args)
-    elseif isdiv(expr)
-        num, den = args
-        return is_log_argument_rational(num, x, expanded, monomial) &&
-            is_log_argument_rational(den, x, expanded, expanded)
-    elseif operation(expr) === (^)
-        base, exponent = args
+    iscall(expr) || return nothing
+    type = symtype(expr)
+    (type === Number || type <: Real) || return nothing
+    op = operation(expr)
+    if op === (*)
+        degree, coefficient_sign = 0, 1
+        for arg in arguments(expr)
+            part = log_monomial_degree_sign(arg, x)
+            part === nothing && return nothing
+            degree, overflow = Base.Checked.add_with_overflow(degree, part[1])
+            overflow && return nothing
+            coefficient_sign *= part[2]
+        end
+        return degree, coefficient_sign
+    elseif op === (/)
+        num, den = arguments(expr)
+        numerator = log_monomial_degree_sign(num, x)
+        numerator === nothing && return nothing
+        denominator = log_monomial_degree_sign(den, x)
+        denominator === nothing && return nothing
+        degree, overflow = Base.Checked.sub_with_overflow(numerator[1], denominator[1])
+        overflow && return nothing
+        return degree, numerator[2] * denominator[2]
+    elseif op === (^)
+        base, exponent = arguments(expr)
+        part = log_monomial_degree_sign(base, x)
+        part === nothing && return nothing
         exponent = unwrap_const(exponent)
-        return exponent isa Integer && 0 < exponent <= typemax(Int) &&
-            is_log_argument_rational(base, x, expanded, expanded)
+        exponent isa Integer && 0 < exponent <= typemax(Int) || return nothing
+        degree, overflow = Base.Checked.mul_with_overflow(part[1], Int(exponent))
+        overflow && return nothing
+        return degree, iseven(exponent) ? 1 : part[2]
     end
-    return false
-end
-
-function normalize_log_argument(expr, x)
-    is_log_argument_rational(expr, x, false) || return nothing
-    depends_on_x = recursive(expr) do visit, node
-        node === x || iscall(node) && any(visit, arguments(node))
-    end
-    depends_on_x || return nothing
-    expanded = SymbolicUtils.expand(expr)
-    factors = isdiv(expanded) ? arguments(expanded) : (expanded,)
-    # Powers and inner denominators must be monomials for the series probe.
-    all(factor -> is_log_argument_rational(factor, x, true), factors) || return nothing
-    return expanded
+    return nothing
 end
 
 """
@@ -163,19 +167,16 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
-    if is_exp(expr)
+    if is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
         arg = only(arguments(expr))
-        if iscall(arg) && operation(arg) == log
+        if iscall(arg) && operation(arg) === log
             log_arg = only(arguments(arg))
-            expanded = normalize_log_argument(log_arg, x)
-            if expanded !== nothing
-                log_assumptions = copy(assumptions)
-                value, sgn = signed_limit_inf(expanded, x, log_assumptions)
-                isequal(sgn, -1) && throw(DomainError(log_arg, "Real logarithm has an eventually negative argument"))
-                if isequal(sgn, 1)
-                    union!(assumptions, log_assumptions)
-                    return value, sgn
-                end
+            monomial = log_monomial_degree_sign(log_arg, x)
+            # A nonzero degree determines the limit without coefficient arithmetic.
+            if monomial !== nothing && !iszero(monomial[1])
+                degree, coefficient_sign = monomial
+                coefficient_sign < 0 && throw(DomainError(log_arg, "Real logarithm has an eventually negative argument"))
+                return (degree < 0 ? 0 : Inf, 1)
             end
         end
     end
