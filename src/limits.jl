@@ -465,9 +465,9 @@ function rewrite(
     return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
 end
 
-power_coefficient_op(op, checked_op, a, b) = op(a, b)
+series_coefficient_op(op, checked_op, a, b) = op(a, b)
 
-function power_coefficient_op(op, checked_op, a::Union{Integer, Rational}, b::Union{Integer, Rational})
+function series_coefficient_op(op, checked_op, a::Union{Integer, Rational}, b::Union{Integer, Rational})
     try
         # Rational arithmetic already checks its intermediate operations.
         return a isa Integer && b isa Integer ? checked_op(a, b) : op(a, b)
@@ -476,6 +476,9 @@ function power_coefficient_op(op, checked_op, a::Union{Integer, Rational}, b::Un
         return op(big(a), big(b))
     end
 end
+
+add_series_coefficients(a, b) = series_coefficient_op(+, Base.Checked.checked_add, a, b)
+mul_series_coefficients(a, b) = series_coefficient_op(*, Base.Checked.checked_mul, a, b)
 
 """
     get_series_term(expr, ω, h, i, assumptions)
@@ -591,8 +594,12 @@ function get_series_term(
                 function power_term(k, j)
                     return get!(cache, (k, j)) do
                         if k == 1
-                            coefficient = get_series_term(base, ω, h, j, assumptions)
-                            return coefficient isa Rational{Int32} ? widen(coefficient) : coefficient
+                            return get_series_term(base, ω, h, j, assumptions)
+                        end
+                        if j == k * base_exponent
+                            leading = power_term(1, base_exponent)
+                            # Scalar floating-point powers preserve rounding in leading-term cancellations.
+                            leading isa Integer || return series_coefficient_op(^, ^, leading, k)
                         end
                         k1 = k ÷ 2
                         k2 = k - k1
@@ -600,8 +607,8 @@ function get_series_term(
                         exponent2 = k2 * base_exponent
                         coefficient_sum = zero(Field)
                         for m in exponent1:(j - exponent2)
-                            product = power_coefficient_op(*, Base.Checked.checked_mul, power_term(k1, m), power_term(k2, j - m))
-                            coefficient_sum = power_coefficient_op(+, Base.Checked.checked_add, coefficient_sum, product)
+                            product = mul_series_coefficients(power_term(k1, m), power_term(k2, j - m))
+                            coefficient_sum = add_series_coefficients(coefficient_sum, product)
                         end
                         coefficient_sum
                     end
@@ -614,18 +621,17 @@ function get_series_term(
             error("Not implemented: $op")
         end
     elseif isadd(expr)
-        sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
+        reduce(add_series_coefficients, (get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr)))
     elseif ismul(expr)
         arg1, arg_rest = Iterators.peel(arguments(expr))
         arg2 = prod(arg_rest)
         exponent1 = get_leading_exponent(arg1, ω, h, assumptions)
         exponent2 = get_leading_exponent(arg2, ω, h, assumptions)
-        (exponent1 === Inf || exponent2 === Inf) && return zero(Field)
         sm = zero(Field)
         for j in exponent1:(i - exponent2)
             t1 = get_series_term(arg1, ω, h, j, assumptions)
             t2 = get_series_term(arg2, ω, h, i - j, assumptions)
-            sm += t1 * t2
+            sm = add_series_coefficients(sm, mul_series_coefficients(t1, t2))
         end
         sm
     elseif isdiv(expr)
@@ -633,16 +639,15 @@ function get_series_term(
         @assert length(args) == 2
         num, den = args
         num_exponent = get_leading_exponent(num, ω, h, assumptions)
-        num_exponent === Inf && return zero(Field)
         den_exponent = get_leading_exponent(den, ω, h, assumptions)
         den_leading_term = get_series_term(den, ω, h, den_exponent, assumptions)
         @assert !zero_equivalence(den_leading_term, assumptions)
-        upper = i + den_exponent
-        upper < num_exponent && return zero(Field)
+        # A missing term must not round an enclosing exact coefficient.
+        i + den_exponent < num_exponent && return zero(Field)
         sm = zero(Field)
-        for j in num_exponent:upper
+        for j in num_exponent:(i + den_exponent)
             t_num = get_series_term(num, ω, h, j, assumptions)
-            exponent = upper - j
+            exponent = i + den_exponent - j
             # TODO: refactor this to share code for the "sum of powers of a series" form
             sm2 = exponent == 0 ? one(Field) : zero(Field) # k = 0 adds one to the sum
             for k in 1:exponent
@@ -657,7 +662,7 @@ function get_series_term(
             end
             sm += sm2 * t_num
         end
-        isequal(unwrap_const(den_leading_term), one(Field)) ? sm : sm / den_leading_term
+        series_coefficient_op(/, /, sm, den_leading_term)
     else
         error("Unknown Expr type")
     end
@@ -693,10 +698,7 @@ Returns `Inf` if `expr` is equivalent to zero.
 
 The leading exponent `e`, or `Inf` if `expr` is equivalent to zero.
 """
-function get_leading_exponent(
-        expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, assumptions;
-        unit_log_argument = false
-    ) where {T}
+function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, assumptions) where {T}
     Field = symtype(expr)
     @assert symtype(ω) <: Field || Field <: symtype(ω)
     issym(ω) ||
@@ -722,7 +724,12 @@ function get_leading_exponent(
             if !zero_equivalence(lt - one(Field), assumptions) || !iszero(exponent)
                 0
             else
-                get_leading_exponent(arg - one(Field), ω, h, assumptions; unit_log_argument = true)
+                # There will never be a term with power less than 0, and the zero power term
+                # is log(T0) which is handled above.
+                findfirst(
+                    i -> !zero_equivalence(get_series_term(expr, ω, h, i, assumptions), assumptions),
+                    1:typemax(Int)
+                )
             end
         elseif op == exp
             0
@@ -752,16 +759,12 @@ function get_leading_exponent(
             get_leading_exponent(arg, ω, h, assumptions)
                 for arg in arguments(expr)
         )
-        exponent === Inf && return Inf
-        exponent = Int(exponent)
-        start = unit_log_argument ? max(1, exponent) : exponent
-        for i in start:typemax(Int)
-            sm = sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
+        for i in exponent:typemax(Int)
+            sm = get_series_term(expr, ω, h, i, assumptions)
             if !zero_equivalence(sm, assumptions)
                 return i
             end
-            !unit_log_argument && i > exponent + 1000 &&
-                error("This is likely due to known zero_equivalence bugs")
+            i > exponent + 1000 && error("This is likely due to known zero_equivalence bugs")
         end
     elseif ismul(expr)
         sum(get_leading_exponent(arg, ω, h, assumptions) for arg in arguments(expr))

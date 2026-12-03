@@ -11,7 +11,7 @@ let
             exp(exp(-x + exp(-x / (1 + exp(-x)))))
     ) / exp(-x / (1 + exp(-x)))^2 -
         exp(x) + x
-    @test limit(example_8_18, x, Inf)[1] == 2
+    @test limit(example_8_18, x, Inf)[1] == 2.0
     @test_broken limit((arccos(x + h) - arccos(x)) / h, h, 0, :right)[1] == _unknown_
     @test_broken limit(1 / (x^log(log(log(log(1 / x - 1))))), x, 0, :right)[1] == Inf
     @test_broken limit((erf(x - exp(-exp(x))) - erf(x)) * exp(exp(x)) * exp(x^2), x, Inf)[1] ≈
