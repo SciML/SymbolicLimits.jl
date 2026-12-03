@@ -27,3 +27,13 @@ limit(x, x, 0)[1] == 0
 
 @syms u::Real
 @test limit(exp(log(u^2)), u, 0, :right)[1] == 0
+
+@testset "Outer exp of log" begin
+    @test SymbolicUtils.unwrap_const(
+        substitute(limit(exp(log(1 + a^2 + u)), u, 0, :right)[1], Dict(a => 2); fold = Val(true))
+    ) ≈ 5
+
+    g = (1 + u)^2 - 1
+    @test_throws DomainError limit(exp(log(g)), u, 0, :left)
+    @test limit(exp(log(g / u)), u, 0, :right)[1] == 2
+end

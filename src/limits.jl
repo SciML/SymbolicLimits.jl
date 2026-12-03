@@ -92,6 +92,37 @@ function limit_inf(expr, x::BasicSymbolic)
     return limit, assumptions
 end
 
+function is_log_argument_rational(expr, expanded, monomial = false)
+    symtype(expr) <: Real || return false
+    issym(expr) && return true
+    isconstant(expr) && return isfinite(unwrap_const(expr))
+    args = arguments(expr)
+    if isadd(expr)
+        return !monomial && all(arg -> is_log_argument_rational(arg, expanded), args)
+    elseif ismul(expr)
+        return all(arg -> is_log_argument_rational(arg, expanded, monomial), args)
+    elseif isdiv(expr)
+        num, den = args
+        return is_log_argument_rational(num, expanded, monomial) &&
+            is_log_argument_rational(den, expanded, expanded)
+    elseif operation(expr) === (^)
+        base, exponent = args
+        exponent = unwrap_const(exponent)
+        return exponent isa Int && exponent > 0 &&
+            is_log_argument_rational(base, expanded, expanded)
+    end
+    return false
+end
+
+function normalize_log_argument(expr)
+    is_log_argument_rational(expr, false) || return nothing
+    expanded = SymbolicUtils.expand(expr)
+    factors = isdiv(expanded) ? arguments(expanded) : (expanded,)
+    # Powers and inner denominators must be monomials for the series probe.
+    all(factor -> is_log_argument_rational(factor, true), factors) || return nothing
+    return expanded
+end
+
 """
     signed_limit_inf(expr, x, assumptions)
 
@@ -127,8 +158,17 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     if is_exp(expr)
         arg = only(arguments(expr))
         if iscall(arg) && operation(arg) == log
-            value, sgn = signed_limit_inf(only(arguments(arg)), x, assumptions)
-            sgn == 1 && return (value, sgn)
+            log_arg = only(arguments(arg))
+            expanded = normalize_log_argument(log_arg)
+            if expanded !== nothing
+                log_assumptions = copy(assumptions)
+                value, sgn = signed_limit_inf(expanded, x, log_assumptions)
+                isequal(sgn, -1) && throw(DomainError(log_arg, "Real logarithm has an eventually negative argument"))
+                if isequal(sgn, 1)
+                    union!(assumptions, log_assumptions)
+                    return value, sgn
+                end
+            end
         end
     end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
