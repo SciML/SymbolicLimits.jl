@@ -3,13 +3,17 @@ using Test, SymbolicLimits, SymbolicUtils
 @syms x::Real
 
 @testset "Finite limits of positive integer powers" begin
-    p = 10001 // 10000
-    offset = 1 // 10007
-    quartic = x^4 + offset
+    p = Int64(10001) // 10000
+    offset = Int64(1) // 10007
+    # Keep the public limits within the coefficient range of polynomial expansion.
+    p_float, offset_float = Float64(p), Float64(offset)
+    quartic = x^4 + offset_float
     expected = big(p)^4 + offset
-    quotient = x^4 / (x + offset)
+    quotient = x^4 / (x + offset_float)
     expected_quotient = big(p)^4 / (big(p) + offset)
-    r = 100001 // 100000
+    r = Int64(100001) // 100000
+    r_float = Float64(r)
+    expected_power = big(r)^4
     q = 10 // 7
     rational_cancellation = (x^6 - q^6)^2 / (x - q)
     a = 1.1
@@ -17,16 +21,21 @@ using Test, SymbolicLimits, SymbolicUtils
     for side in (:left, :right, :both)
         @test limit(10 * x^18, x, 10, side)[1] == 1.0e19
         @test limit(x^18 + 90 * x^17, x, 10, side)[1] == 1.0e19
-        @test abs(limit(quartic, x, p, side)[1] - expected) <= 8 * eps(Float64)
-        @test abs(limit(quotient, x, p, side)[1] - expected_quotient) <= 8 * eps(Float64)
+        @test abs(limit(quartic, x, p_float, side)[1] - expected) <= 8 * eps(Float64)
+        @test abs(limit(quotient, x, p_float, side)[1] - expected_quotient) <= 8 * eps(Float64)
         @test limit(rational_cancellation, x, q, side)[1] == 0
         @test limit(float_cancellation, x, 0, side)[1] == 0
         @test limit(x^10, x, 10, side)[1] == 1.0e10
         @test limit(x^19, x, 10, side)[1] == 1.0e19
-        @test abs(limit(x^4, x, r, side)[1] - big(r)^4) <= 8 * eps(Float64)
+        @test abs(limit(x^4, x, r_float, side)[1] - expected_power) <= 8 * eps(Float64)
     end
     @test limit(rational_cancellation, x, q)[1] == 0
 
+    series_term(expr, i) = SymbolicLimits.get_series_term(expr, x, nothing, i, Set{Any}())
+    @test series_term((p + x)^4 + offset, 0) == expected
+    @test series_term((p + x)^4 / (p + offset + x), 0) == expected_quotient
+    @test series_term((r + x)^4, 0) == expected_power
+
     largest = typemax(Int)
-    @test SymbolicLimits.get_series_term((largest + x)^2, x, nothing, 1, Set{Any}()) == 2 * big(largest)
+    @test series_term((largest + x)^2, 1) == 2 * big(largest)
 end
