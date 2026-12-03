@@ -27,6 +27,8 @@ limit(x, x, 0)[1] == 0
 
 @syms u::Real
 @test limit(exp(log(u^2)), u, 0, :right) == (0, Set{Any}())
+v = 1 / (1 + u^2)
+@test_throws ArgumentError limit(exp(log(v^2)), v, Inf)
 
 @testset "Outer exp of log" begin
     numeric_value(value) = SymbolicUtils.unwrap_const(simplify(value))

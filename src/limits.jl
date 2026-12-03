@@ -167,7 +167,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
-    if is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
+    if issym(x) && is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
         arg = only(arguments(expr))
         if iscall(arg) && operation(arg) === log
             log_arg = only(arguments(arg))
