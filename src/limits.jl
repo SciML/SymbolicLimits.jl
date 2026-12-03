@@ -92,34 +92,42 @@ function limit_inf(expr, x::BasicSymbolic)
     return limit, assumptions
 end
 
-function is_log_argument_rational(expr, expanded, monomial = false)
-    symtype(expr) <: Real || return false
-    issym(expr) && return true
-    isconstant(expr) && return isfinite(unwrap_const(expr))
+function is_log_argument_rational(expr, x, expanded, monomial = false)
+    type = symtype(expr)
+    (type === Number || type <: Real) || return false
+    issym(expr) && return expr === x
+    if isconstant(expr)
+        value = unwrap_const(expr)
+        return value isa Real && isfinite(value)
+    end
     args = arguments(expr)
     if isadd(expr)
-        return !monomial && all(arg -> is_log_argument_rational(arg, expanded), args)
+        return !monomial && all(arg -> is_log_argument_rational(arg, x, expanded), args)
     elseif ismul(expr)
-        return all(arg -> is_log_argument_rational(arg, expanded, monomial), args)
+        return all(arg -> is_log_argument_rational(arg, x, expanded, monomial), args)
     elseif isdiv(expr)
         num, den = args
-        return is_log_argument_rational(num, expanded, monomial) &&
-            is_log_argument_rational(den, expanded, expanded)
+        return is_log_argument_rational(num, x, expanded, monomial) &&
+            is_log_argument_rational(den, x, expanded, expanded)
     elseif operation(expr) === (^)
         base, exponent = args
         exponent = unwrap_const(exponent)
-        return exponent isa Int && exponent > 0 &&
-            is_log_argument_rational(base, expanded, expanded)
+        return exponent isa Integer && 0 < exponent <= typemax(Int) &&
+            is_log_argument_rational(base, x, expanded, expanded)
     end
     return false
 end
 
-function normalize_log_argument(expr)
-    is_log_argument_rational(expr, false) || return nothing
+function normalize_log_argument(expr, x)
+    is_log_argument_rational(expr, x, false) || return nothing
+    depends_on_x = recursive(expr) do visit, node
+        node === x || iscall(node) && any(visit, arguments(node))
+    end
+    depends_on_x || return nothing
     expanded = SymbolicUtils.expand(expr)
     factors = isdiv(expanded) ? arguments(expanded) : (expanded,)
     # Powers and inner denominators must be monomials for the series probe.
-    all(factor -> is_log_argument_rational(factor, true), factors) || return nothing
+    all(factor -> is_log_argument_rational(factor, x, true), factors) || return nothing
     return expanded
 end
 
@@ -159,7 +167,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         arg = only(arguments(expr))
         if iscall(arg) && operation(arg) == log
             log_arg = only(arguments(arg))
-            expanded = normalize_log_argument(log_arg)
+            expanded = normalize_log_argument(log_arg, x)
             if expanded !== nothing
                 log_assumptions = copy(assumptions)
                 value, sgn = signed_limit_inf(expanded, x, log_assumptions)
