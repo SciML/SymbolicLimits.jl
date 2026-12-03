@@ -465,6 +465,18 @@ function rewrite(
     return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
 end
 
+power_coefficient_op(op, checked_op, a, b) = op(a, b)
+
+function power_coefficient_op(op, checked_op, a::Union{Integer, Rational}, b::Union{Integer, Rational})
+    try
+        # Rational arithmetic already checks its intermediate operations.
+        return a isa Integer && b isa Integer ? checked_op(a, b) : op(a, b)
+    catch err
+        err isa OverflowError || rethrow()
+        return op(big(a), big(b))
+    end
+end
+
 """
     get_series_term(expr, ω, h, i, assumptions)
 
@@ -586,11 +598,12 @@ function get_series_term(
                         k2 = k - k1
                         exponent1 = k1 * base_exponent
                         exponent2 = k2 * base_exponent
-                        sm = zero(Field)
+                        coefficient_sum = zero(Field)
                         for m in exponent1:(j - exponent2)
-                            sm += power_term(k1, m) * power_term(k2, j - m)
+                            product = power_coefficient_op(*, Base.Checked.checked_mul, power_term(k1, m), power_term(k2, j - m))
+                            coefficient_sum = power_coefficient_op(+, Base.Checked.checked_add, coefficient_sum, product)
                         end
-                        sm
+                        coefficient_sum
                     end
                 end
                 power_term(n, i)

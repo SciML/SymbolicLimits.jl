@@ -28,6 +28,19 @@ end
     end
 end
 
+@testset "Large exact power coefficients" begin
+    a = 100001 // 100000
+    p = Int64(101) // 97
+    f = (x^6 - p^6)^2 / (x - p)
+    for direction in ((:left,), (:right,), ())
+        @test value(x^19, x, 10, direction...) == big(10)^19
+        @test value(x^4, x, a, direction...) ≈ big(a)^4
+        @test value(f, x, p, direction...) == 0
+    end
+    largest = typemax(Int)
+    @test SymbolicLimits.get_series_term((largest + x)^2, x, nothing, 1, Set{Any}()) == 2 * big(largest)
+end
+
 # (x - a)^m (x + 5) / ((x - a)^n (x + 7)), expanded so that the common factor is hidden
 @testset "Multiplicity $m over $n at $a" for a in (1, -3 // 2), m in 1:3, n in 1:3
     num = SymbolicUtils.expand((x - a)^m * (x + 5))
