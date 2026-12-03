@@ -578,7 +578,10 @@ function get_series_term(
                 cache = Dict{Tuple{Int, Int}, Any}()
                 function power_term(k, j)
                     return get!(cache, (k, j)) do
-                        k == 1 && return get_series_term(base, ω, h, j, assumptions)
+                        if k == 1
+                            coefficient = get_series_term(base, ω, h, j, assumptions)
+                            return coefficient isa Rational{Int32} ? widen(coefficient) : coefficient
+                        end
                         k1 = k ÷ 2
                         k2 = k - k1
                         exponent1 = k1 * base_exponent
@@ -621,10 +624,12 @@ function get_series_term(
         den_exponent = get_leading_exponent(den, ω, h, assumptions)
         den_leading_term = get_series_term(den, ω, h, den_exponent, assumptions)
         @assert !zero_equivalence(den_leading_term, assumptions)
+        upper = i + den_exponent
+        upper < num_exponent && return zero(Field)
         sm = zero(Field)
-        for j in num_exponent:(i + den_exponent)
+        for j in num_exponent:upper
             t_num = get_series_term(num, ω, h, j, assumptions)
-            exponent = i + den_exponent - j
+            exponent = upper - j
             # TODO: refactor this to share code for the "sum of powers of a series" form
             sm2 = exponent == 0 ? one(Field) : zero(Field) # k = 0 adds one to the sum
             for k in 1:exponent
@@ -639,7 +644,7 @@ function get_series_term(
             end
             sm += sm2 * t_num
         end
-        sm / den_leading_term
+        isequal(unwrap_const(den_leading_term), one(Field)) ? sm : sm / den_leading_term
     else
         error("Unknown Expr type")
     end
@@ -675,7 +680,10 @@ Returns `Inf` if `expr` is equivalent to zero.
 
 The leading exponent `e`, or `Inf` if `expr` is equivalent to zero.
 """
-function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, assumptions) where {T}
+function get_leading_exponent(
+        expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, assumptions;
+        unit_log_argument = false
+    ) where {T}
     Field = symtype(expr)
     @assert symtype(ω) <: Field || Field <: symtype(ω)
     issym(ω) ||
@@ -701,7 +709,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             if !zero_equivalence(lt - one(Field), assumptions) || !iszero(exponent)
                 0
             else
-                get_leading_exponent(arg - one(Field), ω, h, assumptions)
+                get_leading_exponent(arg - one(Field), ω, h, assumptions; unit_log_argument = true)
             end
         elseif op == exp
             0
@@ -733,12 +741,14 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         )
         exponent === Inf && return Inf
         exponent = Int(exponent)
-        for i in exponent:typemax(Int)
+        start = unit_log_argument ? max(1, exponent) : exponent
+        for i in start:typemax(Int)
             sm = sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
             if !zero_equivalence(sm, assumptions)
                 return i
             end
-            i > exponent + 1000 && error("This is likely due to known zero_equivalence bugs")
+            !unit_log_argument && i > exponent + 1000 &&
+                error("This is likely due to known zero_equivalence bugs")
         end
     elseif ismul(expr)
         sum(get_leading_exponent(arg, ω, h, assumptions) for arg in arguments(expr))

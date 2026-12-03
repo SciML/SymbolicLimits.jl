@@ -24,6 +24,10 @@ using Test
 @test limit(u^70000 * log(1 + 1 / u^70000), u, Inf)[1] == 1
 @test limit(log(1 + u^2000) / u^2000, u, 0, :right)[1] == 1
 
+let n = 1002
+    @test limit(u^n * log(exp(1 / u^n) + 1 / u^(n + 1)), u, Inf)[1] == 1
+end
+
 # An identically zero part (leading exponent Inf) inside sums, products and quotients
 let L = log((u + 1)^2 - u^2 - 2u)
     @test limit(1 + L, u, Inf)[1] == 1
