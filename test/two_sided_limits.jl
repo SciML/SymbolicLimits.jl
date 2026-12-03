@@ -24,3 +24,6 @@ limit(x, x, 0)[1] == 0
 # the right) must throw rather than return one of the two sides.
 @syms a::Real b::Real
 @test_throws ArgumentError limit(a + (b - a) * exp(1 / x) / (1 + exp(1 / x)), x, 0)
+
+@syms u::Real
+@test limit(exp(log(u^2)), u, 0, :right)[1] == 0
