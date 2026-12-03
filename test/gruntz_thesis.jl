@@ -17,15 +17,27 @@ let
     @test_broken limit(exp(csc(x)) / exp(cot(x)), x, 0)[1] == 1
 end
 
-@testset "irrational coefficients" begin
+@testset "irrational constants" begin
     @syms x::Real
+    @test limit(SymbolicUtils.term(identity, pi; type = Real), x, Inf)[1] === pi
     for (expr, point, expected) in (
             (pi * x, Inf, Inf),
-            (exp(log(pi * x)), Inf, Inf),
+            (pi * x, -Inf, -Inf),
+            (pi * x, 2, 2pi),
+            (x + pi, Inf, Inf),
+            (x + pi, -Inf, -Inf),
+            (x + pi, 2, 2 + pi),
+            (x / pi, Inf, Inf),
+            (x / pi, -Inf, -Inf),
+            (x / pi, 2, 2 / pi),
             (-pi * x, Inf, -Inf),
+            (-pi * x, -Inf, Inf),
+            (-pi * x, 2, -2pi),
             (pi * x, 0, 0),
             (MathConstants.e * x, Inf, Inf),
         )
-        @test limit(expr, x, point)[1] == expected
+        @testset "$expr at $point" begin
+            @test limit(expr, x, point)[1] == expected
+        end
     end
 end

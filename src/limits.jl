@@ -127,7 +127,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     isterm(expr) && operation(expr) === identity &&
         return signed_limit_inf(only(arguments(expr)), x, assumptions)
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
-    isempty(Ω) && return (expr, Field <: Real && is_exp(expr) ? 1 : sign(expr))
+    isempty(Ω) && return (expr, sign(expr))
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
@@ -166,7 +166,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         symtype(ex) === Field || return ex
         iscall(ex) || return ex
         # ex ∈ Ω && return rewrite(ex, ω, h, x) # ∈ uses symbolic equality which is iffy
-        if is_exp(ex) && any(x -> zero_equivalence(x - ex, assumptions), Ω)
+        if any(x -> zero_equivalence(x - ex, assumptions), Ω)
             ex = rewrite(ex, ω_sym, h, x, assumptions)
             symtype(ex) === Field || return ex
             iscall(ex) || return ex
