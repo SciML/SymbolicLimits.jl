@@ -129,7 +129,6 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
-    lifted = !is_exp(ω_val)
     while !is_exp(ω_val) # equivalent to x ∈ Ω
         expr = recursive(expr) do f, ex
             symtype(ex) === Field || return ex
@@ -153,8 +152,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     # normalize ω to approach zero (it is already structurally positive)
     @assert operation(ω_val) == exp
     h = only(arguments(ω_val))
-    expansion_assumptions = Set{Any}()
-    lm = signed_limit_inf(h, x, expansion_assumptions)[1]
+    lm = signed_limit_inf(h, x, assumptions)[1]
     @assert isinf(lm)
     if lm > 0
         h = -h
@@ -166,31 +164,17 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         symtype(ex) === Field || return ex
         iscall(ex) || return ex
         # ex ∈ Ω && return rewrite(ex, ω, h, x) # ∈ uses symbolic equality which is iffy
-        if any(x -> zero_equivalence(x - ex, expansion_assumptions), Ω)
-            ex = rewrite(ex, ω_sym, h, x, expansion_assumptions)
+        if any(x -> zero_equivalence(x - ex, assumptions), Ω)
+            ex = rewrite(ex, ω_sym, h, x, assumptions)
             symtype(ex) === Field || return ex
             iscall(ex) || return ex
         end
         operation(ex)(f.(arguments(ex))...)
     end
 
-    res = signed_limit_series(expr2, ω_sym, h, x, Field, expansion_assumptions)
-    if !isempty(expansion_assumptions)
-        replacements = Dict(ω_sym => ω_val)
-        if lifted
-            log_x = SymbolicUtils.term(log, x; type = symtype(x), vartype = T)
-            replacements[x] = log_x
-            replacements[ω_sym] = SymbolicUtils.substitute(ω_val, Dict(x => log_x))
-        end
-        union!(assumptions, (SymbolicUtils.substitute(p, replacements) for p in expansion_assumptions))
-    end
-    return res
-end
-
-function signed_limit_series(expr, ω, h, x, Field, assumptions)
-    exponent = get_leading_exponent(expr, ω, h, assumptions)
+    exponent = get_leading_exponent(expr2, ω_sym, h, assumptions)
     exponent === Inf && return (0, 0) # TODO: track sign
-    leading_coefficient = get_series_term(expr, ω, h, exponent, assumptions)
+    leading_coefficient = get_series_term(expr2, ω_sym, h, exponent, assumptions)
     leading_coefficient, lc_sign = signed_limit_inf(leading_coefficient, x, assumptions)
     res = if exponent < 0
         # This will fail if leading_coefficient is not scalar, oh well, we'll solve that error later. Inf sign kinda matters.
@@ -761,7 +745,7 @@ Determine if `expr` is equivalent to zero on its domain using heuristic methods.
 
 This function uses symbolic simplification to determine if an expression is zero.
 Since zero equivalence of general expressions is undecidable, this function uses heuristics
-and records symbolic equality or inequality assumptions when the result is heuristic.
+and records the result as an assumption that must hold for the computed limit to be correct.
 
 The function applies strong log-exp simplification and algebraic expansion before testing
 for zero equivalence.
@@ -777,18 +761,18 @@ for zero equivalence.
 
 # Side Effects
 
-Adds a symbolic zero-equivalence assumption to the set when the result is heuristic.
+Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
+If algebraic expansion proves a symbolic expression is zero, no assumption is needed.
 """
 function zero_equivalence(expr, assumptions)
-    algebraic = SymbolicUtils.expand(expr)
-    isknownzero(algebraic) && return true
-    res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true))
-    value = unwrap_const(SymbolicUtils.unwrap(algebraic))
-    if !(value isa Number || value isa AbstractArray)
-        operand = SymbolicUtils.unwrap(expr)
-        variant = operand isa BasicSymbolic ? SymbolicUtils.vartype(operand) : SymbolicUtils.SymReal
-        push!(assumptions, SymbolicUtils.term(res ? (==) : (!=), operand, 0; type = Bool, vartype = variant))
+    rewritten = strong_log_exp_simplify(expr)
+    res = isknownzero(simplify(rewritten, expand = true))
+    known_zero = isknownzero(expr)
+    if res && !known_zero && !isknownzero(rewritten)
+        expanded = SymbolicUtils.expand(expr)
+        isknownzero(SymbolicUtils.simplify_fractions(expanded)) && return true
     end
+    push!(assumptions, res ? known_zero : !known_zero)
     return res
 end
 

@@ -25,9 +25,8 @@ Compute the symbolic limit of `expr` as `var` approaches `h`.
 # Returns
 
 A tuple `(value, assumptions)`, where `value` is the computed limit and `assumptions` is a
-`Set` of symbolic propositions used by the zero-equivalence heuristic. The conditions
-are expressed in the caller's variables and must hold sufficiently close to the limit
-point along the approach. For a two-sided limit, each side's conditions apply on that side.
+`Set` of symbolic propositions used by the zero-equivalence heuristic. The result is valid
+when every proposition in `assumptions` holds.
 
 # Throws
 
@@ -54,20 +53,13 @@ function limit end
 
 limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
-
-function limit_via_infinity(expr, var, forward, inverse)
-    value, assumptions = limit_inf(SymbolicUtils.substitute(expr, Dict(var => forward)), var)
-    replacements = Dict(var => inverse)
-    return value, Set{Any}(SymbolicUtils.substitute(p, replacements) for p in assumptions)
-end
-
 function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
     return if isinf(h)
         if signbit(h)
             side ∈ (:right, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of -Inf"))
-            limit_via_infinity(expr, var, -var, -var)
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => -var)), var)
         else
             side ∈ (:left, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of Inf"))
@@ -75,13 +67,13 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
         end
     else
         if side == :left
-            limit_via_infinity(expr, var, h - 1 / var, 1 / (h - var))
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
         elseif side == :right
-            limit_via_infinity(expr, var, h + 1 / var, 1 / (var - h))
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
         else
             @assert side ∈ (:both, _AUTO)
-            left = limit_via_infinity(expr, var, h - 1 / var, 1 / (h - var))
-            right = limit_via_infinity(expr, var, h + 1 / var, 1 / (var - h))
+            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
+            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
             limits_equal(left[1], right[1], left[2]) ||
                 throw(ArgumentError("The left sided limit ($(left[1])) and right sided limit ($(right[1])) are not equal"))
             right[1], union(left[2], right[2])
