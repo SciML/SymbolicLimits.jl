@@ -66,8 +66,8 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) wher
             limit_inf(expr, var)
         end
     else
-        # The transformed expression can contain both integer coefficients and floating-point terms.
-        axis = symtype(var) <: AbstractFloat ? SymbolicUtils.Sym{T}(gensym(); type = Real) : var
+        axis = issym(var) && symtype(var) <: AbstractFloat ?
+            SymbolicUtils.Sym{T}(gensym(); type = Real) : var
         step = 1 / axis
         if side == :left
             limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis)

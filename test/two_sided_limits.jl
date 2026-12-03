@@ -25,9 +25,29 @@ limit(x, x, 0)[1] == 0
 @syms a::Real b::Real
 @test_throws ArgumentError limit(a + (b - a) * exp(1 / x) / (1 + exp(1 / x)), x, 0)
 
-@testset "Finite limits with a Float64 variable" begin
+@testset "Invalid inputs with a Float64 variable" begin
     @syms xf::Float64
-    for expr in (xf^2, exp(log(xf^2))), side in (:right, :left, :both)
-        @test limit(expr, xf, 0, side)[1] == 0
+    @test_throws ArgumentError limit(exp(xf), exp(xf), 0, :right)
+    @test_throws ArgumentError limit(xf^2, xf, 0, :invalid)
+    @test_throws ArgumentError limit(xf^2, xf, Inf, :right)
+    @test_throws ArgumentError limit(xf^2, xf, -Inf, :left)
+end
+
+@testset "Finite limits with floating-point variables" begin
+    @syms xf::Float64 x32::Float32 p::Real
+    for var in (xf, x32), side in (:left, :right, :both)
+        @test limit(var^2, var, 0, side)[1] == 0
+    end
+    @test limit(xf + 2.0, xf, 1.0)[1] == 3.0
+    @test limit(1 / xf, xf, 0, :left)[1] == -Inf
+    @test limit(1 / xf, xf, 0, :right)[1] == Inf
+    @test_throws ArgumentError limit(1 / xf, xf, 0, :both)
+
+    @testset "Assumptions use only caller variables" begin
+        value, assumptions = limit(p + xf^2, xf, 0, :both)
+        @test isequal(value, p)
+        @test !isempty(assumptions)
+        caller_variables = Set((xf, p))
+        @test all(assumption -> SymbolicUtils.search_variables(assumption) ⊆ caller_variables, assumptions)
     end
 end
