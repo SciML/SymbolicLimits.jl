@@ -745,7 +745,7 @@ Determine if `expr` is equivalent to zero on its domain using heuristic methods.
 
 This function uses symbolic simplification to determine if an expression is zero.
 Since zero equivalence of general expressions is undecidable, this function uses heuristics
-and records the result as an assumption that must hold for the computed limit to be correct.
+and records symbolic equality or inequality assumptions when the result is heuristic.
 
 The function applies strong log-exp simplification and algebraic expansion before testing
 for zero equivalence.
@@ -761,11 +761,16 @@ for zero equivalence.
 
 # Side Effects
 
-Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
+Adds a symbolic zero-equivalence assumption to the set when the result is heuristic.
 """
 function zero_equivalence(expr, assumptions)
+    algebraic = SymbolicUtils.expand(expr)
+    isknownzero(algebraic) && return true
     res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true))
-    push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
+    value = unwrap_const(SymbolicUtils.unwrap(algebraic))
+    if !(value isa Number || value isa AbstractArray)
+        push!(assumptions, SymbolicUtils.term(res ? (==) : (!=), expr, 0; type = Bool))
+    end
     return res
 end
 
