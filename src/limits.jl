@@ -738,6 +738,79 @@ function _log(x::BasicSymbolic, ω, h)
     return log(x)
 end
 
+const _INT_MAGNITUDE_BITS = 8 * sizeof(Int) - 1
+
+# Bound the absolute coefficient sum and the degree by evaluating at 2
+# with all coefficients replaced by their magnitudes.
+polynomial_bits(x) = _INT_MAGNITUDE_BITS
+function polynomial_bits(x::Int)
+    x == typemin(Int) && return _INT_MAGNITUDE_BITS
+    return max(1, 8 * sizeof(Int) - leading_zeros(abs(x)))
+end
+
+function polynomial_power_bits(base, exponent)
+    exponent isa Int && 0 <= exponent < _INT_MAGNITUDE_BITS || return _INT_MAGNITUDE_BITS
+    bits = polynomial_bits(base)
+    return bits < _INT_MAGNITUDE_BITS ? max(1, bits * exponent) : _INT_MAGNITUDE_BITS
+end
+
+function reciprocal_base_power(expr)
+    symtype(expr) <: Real || return nothing
+    issym(expr) && return expr, 1
+    isterm(expr) && operation(expr) === (^) || return nothing
+    base, exponent = arguments(expr)
+    power = unwrap_const(exponent)
+    issym(base) && symtype(base) <: Real && power isa Int && 0 <= power < _INT_MAGNITUDE_BITS || return nothing
+    return base, power
+end
+
+function polynomial_bits(expr::BasicSymbolic)
+    value = unwrap_const(expr)
+    value isa BasicSymbolic || return polynomial_bits(value)
+    symtype(expr) <: Real || return _INT_MAGNITUDE_BITS
+    issym(expr) && return 1
+    if isadd(expr) || ismul(expr)
+        addition = isadd(expr)
+        # The argument view can omit unit coefficients.
+        bits = polynomial_bits(expr.coeff)
+        for (base, entry) in expr.dict
+            bits < _INT_MAGNITUDE_BITS || return _INT_MAGNITUDE_BITS
+            term_bits = addition ? polynomial_bits(entry) + polynomial_bits(base) :
+                polynomial_power_bits(base, entry)
+            bits = addition ? max(bits, term_bits) + 1 : bits + term_bits
+        end
+        return bits
+    elseif isdiv(expr)
+        numerator, denominator = arguments(expr)
+        reciprocal = reciprocal_base_power(denominator)
+        reciprocal === nothing || return polynomial_bits(numerator) + last(reciprocal)
+    elseif isterm(expr)
+        op = operation(expr)
+        if op === (^)
+            base, exponent = arguments(expr)
+            return polynomial_power_bits(base, unwrap_const(exponent))
+        elseif op === exp && unwrap_const(only(arguments(expr))) === 0
+            return 1
+        end
+    end
+    return _INT_MAGNITUDE_BITS
+end
+
+function proof_polynomial(expr)
+    return recursive(expr) do rec, node
+        iscall(node) || return unwrap_const(node)
+        if isdiv(node)
+            numerator, denominator = arguments(node)
+            base, power = reciprocal_base_power(denominator)
+            reciprocal = SymbolicUtils.term(inv, base; vartype = SymbolicUtils.vartype(base))
+            return rec(numerator) * reciprocal^power
+        end
+        op = operation(node)
+        op === exp && return 1
+        return op(rec.(arguments(node))...)
+    end
+end
+
 """
     zero_equivalence(expr, assumptions)
 
@@ -762,15 +835,16 @@ for zero equivalence.
 # Side Effects
 
 Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
-If algebraic expansion proves a symbolic expression is zero, no assumption is needed.
+The assumption can be omitted if exact integer polynomial expansion proves
+zero. The proof bounds coefficient and exponent arithmetic and treats
+powers of reciprocals of free symbols as polynomial terms.
 """
 function zero_equivalence(expr, assumptions)
     rewritten = strong_log_exp_simplify(expr)
     res = isknownzero(simplify(rewritten, expand = true))
     known_zero = isknownzero(expr)
-    if res && !known_zero && !isknownzero(rewritten)
-        expanded = SymbolicUtils.expand(expr)
-        isknownzero(SymbolicUtils.simplify_fractions(expanded)) && return true
+    if res && !known_zero && !isknownzero(rewritten) && polynomial_bits(expr) < _INT_MAGNITUDE_BITS
+        isknownzero(SymbolicUtils.expand(proof_polynomial(expr))) && return true
     end
     push!(assumptions, res ? known_zero : !known_zero)
     return res
