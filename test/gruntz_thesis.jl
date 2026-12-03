@@ -16,3 +16,16 @@ let
     @test limit(2exp(-x) / exp(-x), x, 0)[1] == 2
     @test_broken limit(exp(csc(x)) / exp(cot(x)), x, 0)[1] == 1
 end
+
+@testset "irrational coefficients" begin
+    @syms x::Real
+    for (expr, point, expected) in (
+            (pi * x, Inf, Inf),
+            (exp(log(pi * x)), Inf, Inf),
+            (-pi * x, Inf, -Inf),
+            (pi * x, 0, 0),
+            (MathConstants.e * x, Inf, Inf),
+        )
+        @test limit(expr, x, point)[1] == expected
+    end
+end

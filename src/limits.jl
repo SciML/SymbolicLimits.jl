@@ -124,8 +124,10 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
+    isterm(expr) && operation(expr) === identity &&
+        return signed_limit_inf(only(arguments(expr)), x, assumptions)
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
-    isempty(Ω) && return (expr, sign(expr))
+    isempty(Ω) && return (expr, Field <: Real && is_exp(expr) ? 1 : sign(expr))
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
@@ -164,7 +166,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         symtype(ex) === Field || return ex
         iscall(ex) || return ex
         # ex ∈ Ω && return rewrite(ex, ω, h, x) # ∈ uses symbolic equality which is iffy
-        if any(x -> zero_equivalence(x - ex, assumptions), Ω)
+        if is_exp(ex) && any(x -> zero_equivalence(x - ex, assumptions), Ω)
             ex = rewrite(ex, ω_sym, h, x, assumptions)
             symtype(ex) === Field || return ex
             iscall(ex) || return ex
@@ -313,7 +315,9 @@ function most_rapidly_varying_subexpressions(
         end
     elseif isterm(expr)
         op = operation(expr)
-        if op == log
+        if op == identity
+            most_rapidly_varying_subexpressions(only(arguments(expr)), x, assumptions)
+        elseif op == log
             arg = only(arguments(expr))
             most_rapidly_varying_subexpressions(arg, x, assumptions)
         elseif op == exp
@@ -507,7 +511,9 @@ function get_series_term(
         end
     elseif isterm(expr)
         op = operation(expr)
-        if op == log
+        if op == identity
+            get_series_term(only(arguments(expr)), ω, h, i, assumptions)
+        elseif op == log
             arg = only(arguments(expr))
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             t0 = get_series_term(arg, ω, h, exponent, assumptions)
@@ -668,7 +674,9 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         end
     elseif isterm(expr)
         op = operation(expr)
-        if op == log
+        if op == identity
+            get_leading_exponent(only(arguments(expr)), ω, h, assumptions)
+        elseif op == log
             arg = only(arguments(expr))
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             lt = get_series_term(arg, ω, h, exponent, assumptions)
