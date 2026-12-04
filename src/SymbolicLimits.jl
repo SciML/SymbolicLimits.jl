@@ -96,13 +96,7 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) wher
         axis = issym(var) && symtype(var) <: AbstractFloat ?
             SymbolicUtils.Sym{T}(gensym(); type = Real) : var
         point = _bigfloat_limit_point(var, h)
-        if point isa BigFloat
-            setprecision(BigFloat, precision(point)) do
-                _finite_limit(expr, var, point, side, axis)
-            end
-        else
-            _finite_limit(expr, var, point, side, axis)
-        end
+        _finite_limit(expr, var, point, side, axis)
     end
 end
 

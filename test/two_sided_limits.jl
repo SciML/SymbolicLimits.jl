@@ -66,8 +66,15 @@ end
     end
 end
 
+@testset "Signed zero at finite points" begin
+    @syms xr::Real q::Real qf::Float64
+    for coefficient in (q, qf)
+        @test limit(coefficient * xr, xr, 0, :both)[1] == 0
+    end
+end
+
 @testset "Finite BigFloat evaluation" begin
-    @syms xb::BigFloat
+    @syms xb::BigFloat xr::Real
     for point in (1, 750)
         value = limit(exp(xb), xb, point)[1]
         expected = exp(BigFloat(point))
@@ -76,21 +83,47 @@ end
         @test abs(value - expected) <= eps(expected)
     end
 
-    point = big"1.0"
-    value = limit(exp(xb), xb, point)[1]
-    expected = exp(point)
-    @test value isa BigFloat
-    @test isfinite(value)
-    @test abs(value - expected) <= eps(expected)
+    setprecision(BigFloat, 256) do
+        point = BigFloat(1; precision = 128)
+        expected = exp(BigFloat(1))
+        for var in (xb, xr)
+            value = limit(exp(var), var, point)[1]
+            @test value isa BigFloat
+            @test precision(value) == precision(expected)
+            @test abs(value - expected) <= eps(expected)
+        end
+    end
+end
 
-    wide_point = setprecision(BigFloat, 512) do
-        BigFloat(1)
+if Threads.nthreads() >= 2
+    @testset "Concurrent BigFloat precision" begin
+        @syms xr::Real
+        expr = exp(xr)
+        point = BigFloat(1; precision = 128)
+        ambient = precision(BigFloat)
+        observed = Set{Int}()
+        ready = Threads.Atomic{Bool}(false)
+        finished = Threads.Atomic{Bool}(false)
+        Threads.@threads :static for worker in 1:2
+            if worker == 1
+                while !ready[]
+                    yield()
+                end
+                try
+                    for _ in 1:30
+                        limit(expr, xr, point)
+                    end
+                finally
+                    finished[] = true
+                end
+            else
+                push!(observed, precision(BigFloat(1)))
+                ready[] = true
+                while !finished[]
+                    push!(observed, precision(BigFloat(1)))
+                end
+            end
+        end
+        @test observed == Set([ambient])
     end
-    wide_value = limit(exp(xb), xb, wide_point)[1]
-    @test precision(wide_value) == precision(wide_point)
-    wide_within_one_ulp = setprecision(BigFloat, precision(wide_point)) do
-        expected = exp(wide_point)
-        abs(wide_value - expected) <= eps(expected)
-    end
-    @test wide_within_one_ulp
 end

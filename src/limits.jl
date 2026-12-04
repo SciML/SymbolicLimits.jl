@@ -199,8 +199,8 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         # This will fail if leading_coefficient is not scalar, oh well, we'll solve that error later. Inf sign kinda matters.
         copysign(Inf, lc_sign), lc_sign
     elseif exponent > 0
-        # This will fail if leading_coefficient is not scalar, oh well, we'll solve that error later. We can always drop zero sign
-        copysign(zero(Field), lc_sign), lc_sign
+        value = zero(Field)
+        (lc_sign isa BasicSymbolic ? value : copysign(value, lc_sign)), lc_sign
     else
         leading_coefficient, lc_sign
     end

@@ -1,6 +1,7 @@
 [Core]
 versions = ["lts", "1", "pre"]
 os = ["ubuntu-latest", "macOS-latest", "windows-latest"]
+num_threads = 2
 
 ["Core 32-bit"]
 group = "Core"
