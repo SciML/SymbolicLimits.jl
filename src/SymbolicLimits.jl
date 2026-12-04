@@ -55,27 +55,23 @@ limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
 function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
-    input_has_irrational = has_wrapped_irrational(expr)
+    wrapped = has_wrapped_irrational(expr)
+    h = wrapped ? unwrap_const(h) : h
+    if h isa Real && isinf(h)
+        allowed_side = signbit(h) ? :right : :left
+        side ∈ (allowed_side, _AUTO) ||
+            throw(ArgumentError("Cannot take limit on the $side side of $h"))
+    end
+    wrapped && return irrational_limit(expr, var, h, side)
+    has_wrapped_irrational(h) && throw(unsupported_irrational_limit())
     function solve_at_infinity(shifted)
-        input_has_irrational || has_wrapped_irrational(shifted) || return limit_inf(shifted, var)
-        unsupported = "This combination of an irrational constant and other terms is not supported"
-        supports_irrational_limit(expr, var, h) || throw(ArgumentError(unsupported))
-        value, assumptions = limit_inf(shifted, var)
-        if !is_wrapped_irrational(expr)
-            valid = isinf(h) ? isinf(value) :
-                isfinite(value) && (!iszero(value) || (ismul(expr) && iszero(h)))
-            valid || throw(ArgumentError(unsupported))
-        end
-        return value, assumptions
+        has_wrapped_irrational(shifted) && throw(unsupported_irrational_limit())
+        return limit_inf(shifted, var)
     end
     return if isinf(h)
         if signbit(h)
-            side ∈ (:right, _AUTO) ||
-                throw(ArgumentError("Cannot take limit on the $side side of -Inf"))
             solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => -var)))
         else
-            side ∈ (:left, _AUTO) ||
-                throw(ArgumentError("Cannot take limit on the $side side of Inf"))
             solve_at_infinity(expr)
         end
     else

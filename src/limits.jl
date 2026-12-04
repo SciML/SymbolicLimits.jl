@@ -51,27 +51,89 @@ is_exp(expr::BasicSymbolic) = iscall(expr) && operation(expr) == exp
 isconstant(expr::BasicSymbolic) = !issym(expr) && !iscall(expr)
 isaddmul(expr::BasicSymbolic) = isadd(expr) || ismul(expr)
 
-is_wrapped_irrational(expr::BasicSymbolic) =
-    isterm(expr) && operation(expr) === identity &&
-    unwrap_const(only(arguments(expr))) isa AbstractIrrational
+wrapped_irrational(expr) = nothing
+function wrapped_irrational(expr::BasicSymbolic)
+    isterm(expr) && operation(expr) === identity || return nothing
+    args = arguments(expr)
+    length(args) == 1 || return nothing
+    value = unwrap_const(only(args))
+    return value isa AbstractIrrational ? value : nothing
+end
 
 has_wrapped_irrational(expr) = false
 has_wrapped_irrational(expr::BasicSymbolic) =
-    iscall(expr) && (is_wrapped_irrational(expr) || any(has_wrapped_irrational, arguments(expr)))
+    iscall(expr) && (wrapped_irrational(expr) !== nothing || any(has_wrapped_irrational, arguments(expr)))
 
-function supports_irrational_limit(expr, var, h)
-    is_wrapped_irrational(expr) && return true
-    isaddmul(expr) || return false
-    h isa Real && !(h isa AbstractIrrational) || return false
+unsupported_irrational_limit() =
+    ArgumentError("This combination of an irrational constant and other terms is not supported")
+
+function irrational_limit(expr, var, h, side)
+    assumptions = Set{Any}()
+    constant = wrapped_irrational(expr)
+    constant === nothing || return constant, assumptions
+    op = operation(expr)
     args = arguments(expr)
-    length(args) == 2 || return false
+    (op === (+) || op === (*) || op === (/)) && length(args) == 2 ||
+        throw(unsupported_irrational_limit())
     a, b = args
-    if b === var
-        a, b = b, a
+    variable_first = a === var
+    variable_first || b === var || throw(unsupported_irrational_limit())
+    constant = wrapped_irrational(variable_first ? b : a)
+    constant === nothing && throw(unsupported_irrational_limit())
+    reciprocal = op === (/) && !variable_first
+    if h isa BasicSymbolic
+        symtype(h) <: Real && !(var in SymbolicUtils.search_variables(h)) ||
+            throw(unsupported_irrational_limit())
+        reciprocal && push!(assumptions, SymbolicUtils.term(!=, h, 0; type = Bool))
+        value = SymbolicUtils.term(op, variable_first ? h : a, variable_first ? b : h; type = symtype(expr))
+        return value, assumptions
     end
-    a === var && is_wrapped_irrational(b) || return false
-    return !isadd(expr) || isinf(h) || iszero(h) ||
-        signbit(h) == signbit(unwrap_const(only(arguments(b))))
+    h isa Union{Float16, Float32, Float64, BigFloat, Integer, Rational, AbstractIrrational} &&
+        !isnan(h) || throw(unsupported_irrational_limit())
+    T = promote_type(typeof(h), typeof(constant))
+    bits = h isa BigFloat ? precision(h) : precision(T)
+    pole = reciprocal && iszero(h)
+    if pole
+        side ∈ (:left, :right) || throw(unsupported_irrational_limit())
+        h = side === :left ? -0.0 : 0.0
+    end
+    value = round_irrational_limit(op, h, constant, variable_first, T, bits)
+    if !pole && isfinite(h)
+        isfinite(value) && (!iszero(value) || (op !== (+) && iszero(h))) ||
+            throw(unsupported_irrational_limit())
+    end
+    return value, assumptions
+end
+
+irrational_limit_bounds(x) = (BigFloat(x, RoundDown), BigFloat(x, RoundUp))
+function irrational_limit_bounds(x::AbstractIrrational)
+    value = convert(BigFloat, x)
+    return prevfloat(value), nextfloat(value)
+end
+
+function round_irrational_limit(op, h, constant, variable_first, T, bits)
+    rounding_mode = rounding(BigFloat)
+    work_bits = 2bits + 32
+    if h isa Rational
+        work_bits = max(work_bits, ndigits(numerator(h); base = 2), ndigits(denominator(h); base = 2))
+    end
+    return setprecision(BigFloat, work_bits) do
+        setrounding(BigFloat, RoundNearest) do
+            point, coeff = irrational_limit_bounds(h), irrational_limit_bounds(constant)
+            a, b = variable_first ? (point, coeff) : (coeff, point)
+            # Each operation attains its extrema at the corners if the denominator does not cross zero.
+            op === (/) && b[1] < 0 < b[2] && throw(unsupported_irrational_limit())
+            low, high = map((RoundDown, RoundUp), (minimum, maximum)) do direction, bound
+                setrounding(BigFloat, direction) do
+                    bound(op(x, y) for x in a for y in b)
+                end
+            end
+            round_result(x) = T === BigFloat ? BigFloat(x, rounding_mode; precision = bits) : T(x)
+            lower, upper = round_result(low), round_result(high)
+            !isnan(lower) && isequal(lower, upper) || throw(unsupported_irrational_limit())
+            lower
+        end
+    end
 end
 
 function isknownzero(expr)
@@ -147,8 +209,6 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
-    is_wrapped_irrational(expr) &&
-        return signed_limit_inf(only(arguments(expr)), x, assumptions)
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
     isempty(Ω) && return (expr, sign(expr))
     ω_val = last(Ω)
@@ -338,9 +398,7 @@ function most_rapidly_varying_subexpressions(
         end
     elseif isterm(expr)
         op = operation(expr)
-        if is_wrapped_irrational(expr)
-            most_rapidly_varying_subexpressions(only(arguments(expr)), x, assumptions)
-        elseif op == log
+        if op == log
             arg = only(arguments(expr))
             most_rapidly_varying_subexpressions(arg, x, assumptions)
         elseif op == exp
@@ -534,9 +592,7 @@ function get_series_term(
         end
     elseif isterm(expr)
         op = operation(expr)
-        if is_wrapped_irrational(expr)
-            get_series_term(only(arguments(expr)), ω, h, i, assumptions)
-        elseif op == log
+        if op == log
             arg = only(arguments(expr))
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             t0 = get_series_term(arg, ω, h, exponent, assumptions)
@@ -697,9 +753,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         end
     elseif isterm(expr)
         op = operation(expr)
-        if is_wrapped_irrational(expr)
-            get_leading_exponent(only(arguments(expr)), ω, h, assumptions)
-        elseif op == log
+        if op == log
             arg = only(arguments(expr))
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             lt = get_series_term(arg, ω, h, exponent, assumptions)
