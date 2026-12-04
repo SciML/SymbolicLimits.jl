@@ -1,4 +1,5 @@
 using SymbolicLimits, SymbolicUtils
+using TermInterface: arguments, iscall, operation
 using Test
 
 @syms u::Real a::Real b::Real y::Real
@@ -39,3 +40,14 @@ using Test
 
 @test limit((exp(u^21) - 1) / u^21, u, 0)[1] == 1
 @test limit((exp(u^25) - 1) / u^25, u, 0)[1] == 1
+
+@testset "Common exponential scale" begin
+    function wide_value(expr)
+        return iscall(expr) ? operation(expr)(map(wide_value, arguments(expr))...) :
+            BigFloat(SymbolicUtils.unwrap_const(expr))
+    end
+
+    value = limit(exp(log(u) + 710) / exp(log(u) + 711), u, 0, :right)[1]
+    numeric = wide_value(value)
+    @test isfinite(numeric) && Float64(numeric) ≈ exp(-1)
+end

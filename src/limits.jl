@@ -59,9 +59,14 @@ end
 struct LimitAssumptions
     recorded::Set{Any}
     zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Bool}}
+    basis_zero_cache::IdDict{Tuple{BasicSymbolic, BasicSymbolic, Any}, Tuple{Bool, Bool}}
 end
 
-LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}())
+LimitAssumptions() = LimitAssumptions(
+    Set{Any}(),
+    IdDict{BasicSymbolic, Tuple{Bool, Bool}}(),
+    IdDict{Tuple{BasicSymbolic, BasicSymbolic, Any}, Tuple{Bool, Bool}}()
+)
 function Base.push!(assumptions::LimitAssumptions, condition)
     push!(assumptions.recorded, condition)
     return assumptions
@@ -138,7 +143,13 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
-    isempty(Ω) && return (expr, sign(expr))
+    if isempty(Ω)
+        if is_exp(expr)
+            arg = unwrap_const(only(arguments(expr)))
+            arg isa Real && isfinite(arg) && return (expr, 1)
+        end
+        return (expr, sign(expr))
+    end
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
@@ -567,15 +578,9 @@ function get_series_term(
                         sm += t^k / factorial(k) # this could overflow... oh well. It'll error if it does.
                     end
                 end
-                c0 = unwrap_const(
-                    simplify(
-                        strong_log_exp_simplify(
-                            get_series_term(arg, ω, h, 0, assumptions)
-                        ),
-                        expand = true
-                    )
-                )
-                isknownzero(c0) ? sm : unwrap_const(sm * exp(c0))
+                c0 = get_series_term(arg, ω, h, 0, assumptions)
+                simplified = simplify(strong_log_exp_simplify(c0), expand = true)
+                isknownzero(simplified) ? sm : sm * exp(c0)
             else
                 @assert exponent > 0 # from the theory.
                 # sum s^k/k!
@@ -687,10 +692,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
 
-    zero_equivalence(
-        h === nothing ? expr : SymbolicUtils.substitute(expr, Dict(ω => exp(h))),
-        assumptions
-    ) && return Inf
+    zero_equivalence(expr, ω, h, assumptions) && return Inf
 
     if isconstant(expr)
         return get_leading_exponent(unwrap_const(expr), ω, h, assumptions)
@@ -805,6 +807,35 @@ function zero_equivalence(expr, assumptions)
     result, condition = zero_equivalence_result(expr, assumptions)
     push!(assumptions, condition)
     return result
+end
+
+substitute_series_basis(expr, ω, h) = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
+
+function zero_equivalence(expr, ω, h, assumptions)
+    return zero_equivalence(h === nothing ? expr : substitute_series_basis(expr, ω, h), assumptions)
+end
+
+function zero_equivalence(expr, ω, h, assumptions::LimitAssumptions)
+    h === nothing && return zero_equivalence(expr, assumptions)
+    result, condition = get!(assumptions.basis_zero_cache, (expr, ω, h)) do
+        candidate = if h isa BasicSymbolic && !isconstant(h) && basis_only_arithmetic(expr, ω)
+            expr
+        else
+            substitute_series_basis(expr, ω, h)
+        end
+        return isknownzero(candidate) ? (true, true) : zero_equivalence_result(candidate, assumptions)
+    end
+    push!(assumptions, condition)
+    return result
+end
+
+function basis_only_arithmetic(expr, ω)
+    # A varying positive basis preserves zero identities of arithmetic expressions in ω alone.
+    return recursive(expr) do f, node
+        issym(node) && return isequal(node, ω)
+        iscall(node) || return true
+        return operation(node) in (+, -, *, /, ^, exp) && all(f, arguments(node))
+    end
 end
 
 zero_equivalence_result(expr, assumptions) = zero_equivalence_result(expr)
