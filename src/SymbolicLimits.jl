@@ -72,11 +72,12 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
             limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
         else
             @assert side ∈ (:both, _AUTO)
-            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
-            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
-            zero_equivalence(left[1] - right[1], left[2]) ||
-                throw(ArgumentError("The left sided limit ($(left[1])) and right sided limit ($(right[1])) are not equal"))
-            right[1], union(left[2], right[2])
+            assumptions = LimitAssumptions()
+            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var, assumptions)
+            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var, assumptions)
+            limits_equal(left, right, assumptions) ||
+                throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
+            right, assumptions.recorded
         end
     end
 end
