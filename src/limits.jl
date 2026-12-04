@@ -137,6 +137,13 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
+    if issym(x) && is_exp(expr)
+        arg = only(arguments(expr))
+        if iscall(arg) && operation(arg) === log
+            value, arg_sign = signed_limit_inf(only(arguments(arg)), x, assumptions)
+            arg_sign isa Real && arg_sign > 0 && return (value, arg_sign)
+        end
+    end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
     isempty(Ω) && return (expr, sign(expr))
     ω_val = last(Ω)

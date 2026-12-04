@@ -34,7 +34,7 @@ limit(x, x, 0)[1] == 0
 end
 
 @testset "Finite limits with floating-point variables" begin
-    @syms xf::Float64 x32::Float32 p::Real
+    @syms xf::Float64 x32::Float32 xr::Real p::Real
     for var in (xf, x32), side in (:left, :right, :both)
         @test limit(var^2, var, 0, side)[1] == 0
     end
@@ -42,6 +42,13 @@ end
     @test limit(1 / xf, xf, 0, :left)[1] == -Inf
     @test limit(1 / xf, xf, 0, :right)[1] == Inf
     @test_throws ArgumentError limit(1 / xf, xf, 0, :both)
+
+    @testset "Exponential of a real logarithm" begin
+        for var in (xf, xr), side in (:left, :right, :both)
+            @test limit(exp(log(var^2)), var, 0, side)[1] == 0
+            @test_throws DomainError limit(exp(log(-var^2)), var, 0, side)
+        end
+    end
 
     @testset "Assumptions use only caller variables" begin
         value, assumptions = limit(p + xf^2, xf, 0, :both)
