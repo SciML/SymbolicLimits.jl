@@ -1,4 +1,5 @@
 using SymbolicLimits, SymbolicUtils
+using TermInterface: arguments, iscall, operation
 using Test
 
 let
@@ -43,5 +44,49 @@ end
         @testset "$expr at $point" begin
             @test limit(expr, x, point)[1] == expected
         end
+    end
+end
+
+@testset "unsupported irrational combinations" begin
+    @syms x::Real
+    function retains_irrational(expr)
+        iscall(expr) || return false
+        args = arguments(expr)
+        return (operation(expr) === identity && SymbolicUtils.unwrap_const(only(args)) isa AbstractIrrational) ||
+            any(retains_irrational, args)
+    end
+
+    rounded_pi = Float64(pi)
+    mixed = pi * x - rounded_pi * x
+    e = MathConstants.e
+    unsupported = ArgumentError("This combination of an irrational constant and other terms is not supported")
+    for expr in (
+            mixed,
+            pi * x - rationalize(BigInt, rounded_pi; tol = 0) * x,
+            pi * x - BigFloat(pi) * x,
+            pi * x - Float32(pi) * x,
+            e * x - Float64(e) * x,
+            1 + mixed,
+            mixed / x,
+            exp(mixed),
+            log(1 + mixed),
+            exp(pi * x) / exp(rounded_pi * x),
+        )
+        retains_irrational(expr) || continue
+        @testset "$expr" begin
+            for point in (Inf, -Inf, 2)
+                @test_throws unsupported limit(expr, x, point)
+            end
+        end
+    end
+    for (expr, point) in ((x + pi, -rounded_pi), (pi * x, floatmax(Float64)))
+        if retains_irrational(expr)
+            @test_throws unsupported limit(expr, x, point)
+        end
+    end
+    expr = x - rounded_pi
+    shifted = SymbolicUtils.substitute(expr, Dict(x => pi + 1 / x))
+    if retains_irrational(shifted)
+        @test_throws unsupported limit(expr, x, pi, :right)
     end
 end

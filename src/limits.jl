@@ -51,6 +51,29 @@ is_exp(expr::BasicSymbolic) = iscall(expr) && operation(expr) == exp
 isconstant(expr::BasicSymbolic) = !issym(expr) && !iscall(expr)
 isaddmul(expr::BasicSymbolic) = isadd(expr) || ismul(expr)
 
+is_wrapped_irrational(expr::BasicSymbolic) =
+    isterm(expr) && operation(expr) === identity &&
+    unwrap_const(only(arguments(expr))) isa AbstractIrrational
+
+has_wrapped_irrational(expr) = false
+has_wrapped_irrational(expr::BasicSymbolic) =
+    iscall(expr) && (is_wrapped_irrational(expr) || any(has_wrapped_irrational, arguments(expr)))
+
+function supports_irrational_limit(expr, var, h)
+    is_wrapped_irrational(expr) && return true
+    isaddmul(expr) || return false
+    h isa Real && !(h isa AbstractIrrational) || return false
+    args = arguments(expr)
+    length(args) == 2 || return false
+    a, b = args
+    if b === var
+        a, b = b, a
+    end
+    a === var && is_wrapped_irrational(b) || return false
+    return !isadd(expr) || isinf(h) || iszero(h) ||
+        signbit(h) == signbit(unwrap_const(only(arguments(b))))
+end
+
 function isknownzero(expr)
     value = unwrap_const(SymbolicUtils.unwrap(expr))
     return (value isa Number || value isa AbstractArray) && iszero(value)
@@ -124,7 +147,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
-    isterm(expr) && operation(expr) === identity &&
+    is_wrapped_irrational(expr) &&
         return signed_limit_inf(only(arguments(expr)), x, assumptions)
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
     isempty(Ω) && return (expr, sign(expr))
@@ -315,7 +338,7 @@ function most_rapidly_varying_subexpressions(
         end
     elseif isterm(expr)
         op = operation(expr)
-        if op == identity
+        if is_wrapped_irrational(expr)
             most_rapidly_varying_subexpressions(only(arguments(expr)), x, assumptions)
         elseif op == log
             arg = only(arguments(expr))
@@ -511,7 +534,7 @@ function get_series_term(
         end
     elseif isterm(expr)
         op = operation(expr)
-        if op == identity
+        if is_wrapped_irrational(expr)
             get_series_term(only(arguments(expr)), ω, h, i, assumptions)
         elseif op == log
             arg = only(arguments(expr))
@@ -674,7 +697,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
         end
     elseif isterm(expr)
         op = operation(expr)
-        if op == identity
+        if is_wrapped_irrational(expr)
             get_leading_exponent(only(arguments(expr)), ω, h, assumptions)
         elseif op == log
             arg = only(arguments(expr))

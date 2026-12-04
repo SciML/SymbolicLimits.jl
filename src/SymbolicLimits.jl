@@ -55,25 +55,38 @@ limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
 function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
+    input_has_irrational = has_wrapped_irrational(expr)
+    function solve_at_infinity(shifted)
+        input_has_irrational || has_wrapped_irrational(shifted) || return limit_inf(shifted, var)
+        unsupported = "This combination of an irrational constant and other terms is not supported"
+        supports_irrational_limit(expr, var, h) || throw(ArgumentError(unsupported))
+        value, assumptions = limit_inf(shifted, var)
+        if !is_wrapped_irrational(expr)
+            valid = isinf(h) ? isinf(value) :
+                isfinite(value) && (!iszero(value) || (ismul(expr) && iszero(h)))
+            valid || throw(ArgumentError(unsupported))
+        end
+        return value, assumptions
+    end
     return if isinf(h)
         if signbit(h)
             side ∈ (:right, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of -Inf"))
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => -var)), var)
+            solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => -var)))
         else
             side ∈ (:left, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of Inf"))
-            limit_inf(expr, var)
+            solve_at_infinity(expr)
         end
     else
         if side == :left
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
+            solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)))
         elseif side == :right
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
+            solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)))
         else
             @assert side ∈ (:both, _AUTO)
-            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
-            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
+            left = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)))
+            right = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)))
             limits_equal(left[1], right[1], left[2]) ||
                 throw(ArgumentError("The left sided limit ($(left[1])) and right sided limit ($(right[1])) are not equal"))
             right[1], union(left[2], right[2])
