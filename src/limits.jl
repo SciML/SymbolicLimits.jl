@@ -56,6 +56,17 @@ function isknownzero(expr)
     return (value isa Number || value isa AbstractArray) && iszero(value)
 end
 
+struct LimitAssumptions
+    recorded::Set{Any}
+    zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Bool}}
+end
+
+LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}())
+function Base.push!(assumptions::LimitAssumptions, condition)
+    push!(assumptions.recorded, condition)
+    return assumptions
+end
+
 # unused. This function provides a measure of the "size" of an expression, for use in proofs
 # of termination and debugging nontermination only:
 # function S(expr, x)
@@ -87,10 +98,12 @@ A tuple `(value, assumptions)`, where `assumptions` records the propositions use
 zero-equivalence heuristic.
 """
 function limit_inf(expr, x::BasicSymbolic)
-    assumptions = Set{Any}()
-    limit = signed_limit_inf(expr, x, assumptions)[1]
-    return limit, assumptions
+    assumptions = LimitAssumptions()
+    return limit_inf(expr, x, assumptions), assumptions.recorded
 end
+
+limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =
+    signed_limit_inf(expr, x, assumptions)[1]
 
 """
     signed_limit_inf(expr, x, assumptions)
@@ -163,8 +176,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     expr2 = recursive(expr) do f, ex # This traverses from largest to smallest, as required?
         symtype(ex) === Field || return ex
         iscall(ex) || return ex
-        # ex ∈ Ω && return rewrite(ex, ω, h, x) # ∈ uses symbolic equality which is iffy
-        if any(x -> zero_equivalence(x - ex, assumptions), Ω)
+        if is_mrv_member(ex, Ω, assumptions)
             ex = rewrite(ex, ω_sym, h, x, assumptions)
             symtype(ex) === Field || return ex
             iscall(ex) || return ex
@@ -186,6 +198,14 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         leading_coefficient, lc_sign
     end
     return res
+end
+
+function is_mrv_member(expr, candidates, assumptions)
+    # Even a failed probe before a structural match can record an assumption.
+    return any(candidates) do candidate
+        difference = isequal(candidate, expr) ? 0 : candidate - expr
+        zero_equivalence(difference, assumptions)
+    end
 end
 
 """
@@ -562,12 +582,31 @@ function get_series_term(
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                t = i ÷ exponent
-                if t * exponent == i # integral
-                    get_series_term(base, ω, h, t, assumptions)^exponent
-                else
-                    zero(Field)
+                power = Int(exponent)
+                base_exponent = get_leading_exponent(base, ω, h, assumptions)
+                base_exponent === Inf && return zero(Field)
+                degree = i - power * base_exponent
+                degree < 0 && return zero(Field)
+                base_terms = Any[
+                    get_series_term(base, ω, h, base_exponent + j, assumptions)
+                        for j in 0:degree
+                ]
+                power_terms = Vector{Any}(undef, degree + 1)
+                fill!(power_terms, zero(Field))
+                power_terms[1] = one(Field)
+                for _ in 1:power
+                    next_terms = Vector{Any}(undef, degree + 1)
+                    fill!(next_terms, zero(Field))
+                    for result_degree in 0:degree
+                        for base_degree in 0:result_degree
+                            next_terms[result_degree + 1] +=
+                                power_terms[result_degree - base_degree + 1] *
+                                    base_terms[base_degree + 1]
+                        end
+                    end
+                    power_terms = next_terms
                 end
+                power_terms[end]
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -764,9 +803,23 @@ for zero equivalence.
 Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
 """
 function zero_equivalence(expr, assumptions)
+    if isknownzero(expr)
+        push!(assumptions, true)
+        return true
+    end
+    result, condition = zero_equivalence_result(expr, assumptions)
+    push!(assumptions, condition)
+    return result
+end
+
+zero_equivalence_result(expr, assumptions) = zero_equivalence_result(expr)
+function zero_equivalence_result(expr::BasicSymbolic, assumptions::LimitAssumptions)
+    return get!(() -> zero_equivalence_result(expr), assumptions.zero_cache, expr)
+end
+
+function zero_equivalence_result(expr)
     res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true))
-    push!(assumptions, res ? isknownzero(expr) : !isknownzero(expr))
-    return res
+    return res, !res
 end
 
 """
