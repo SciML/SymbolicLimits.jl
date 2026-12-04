@@ -66,6 +66,24 @@ end
     end
 end
 
+@testset "Positive integer powers" begin
+    @syms xr::Real
+    @test limit(((1 + xr + xr^2)^4 - 1 - 4xr) / xr^2, xr, 0)[1] == 10
+    @test limit(((1 + xr + xr^2)^5 - 1 - 5xr) / xr^2, xr, 0)[1] == 15
+
+    function warmed_allocations(expr, point, side, expected)
+        solve() = limit(expr, xr, point, side)[1]
+        @test solve() == expected
+        solve()
+        return @allocated solve()
+    end
+    for (base, point, side, expected) in ((exp(-exp(-xr)), Inf, :left, 1), (xr, 0, :right, 0))
+        small = warmed_allocations(base^256, point, side, expected)
+        large = warmed_allocations(base^100_000, point, side, expected)
+        @test large < 2 * small
+    end
+end
+
 @testset "Signed zero at finite points" begin
     @syms xr::Real q::Real qf::Float64
     for coefficient in (q, qf)

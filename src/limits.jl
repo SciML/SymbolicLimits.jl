@@ -589,31 +589,17 @@ function get_series_term(
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                power = Int(exponent)
                 base_exponent = get_leading_exponent(base, ω, h, assumptions)
                 base_exponent === Inf && return zero(Field)
-                degree = i - power * base_exponent
+                degree = Int(i - exponent * base_exponent)
                 degree < 0 && return zero(Field)
-                base_terms = Any[
+                degree == 0 &&
+                    return get_series_term(base, ω, h, base_exponent, assumptions)^exponent
+                base_terms = [
                     get_series_term(base, ω, h, base_exponent + j, assumptions)
                         for j in 0:degree
                 ]
-                power_terms = Vector{Any}(undef, degree + 1)
-                fill!(power_terms, zero(Field))
-                power_terms[1] = one(Field)
-                for _ in 1:power
-                    next_terms = Vector{Any}(undef, degree + 1)
-                    fill!(next_terms, zero(Field))
-                    for result_degree in 0:degree
-                        for base_degree in 0:result_degree
-                            next_terms[result_degree + 1] +=
-                                power_terms[result_degree - base_degree + 1] *
-                                base_terms[base_degree + 1]
-                        end
-                    end
-                    power_terms = next_terms
-                end
-                power_terms[end]
+                last(truncated_series_power(base_terms, Int(exponent)))
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -774,6 +760,16 @@ function get_leading_exponent(expr::Field, ω::BasicSymbolic{T}, h, assumptions)
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
     return zero_equivalence(expr, assumptions) ? Inf : 0
+end
+
+truncated_series_product(a, b) =
+    [sum(a[j] * b[i - j + 1] for j in 1:i) for i in eachindex(a, b)]
+
+function truncated_series_power(terms, power)
+    isodd(power) || return truncated_series_power(truncated_series_product(terms, terms), power ÷ 2)
+    power == 1 && return terms
+    rest = truncated_series_power(truncated_series_product(terms, terms), power ÷ 2)
+    return truncated_series_product(terms, rest)
 end
 
 _log(x) = _log(x, nothing, nothing)
