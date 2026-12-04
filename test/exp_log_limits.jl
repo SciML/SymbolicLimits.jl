@@ -58,4 +58,12 @@ using Test
             @test isfinite(numeric) && isapprox(numeric, exp(-1); rtol = 8 * eps(Float64))
         end
     end
+
+    @testset "Exponential ratio with canceling logarithms" begin
+        ratio = exp(log(u) + 710 + u) / exp(log(u) + 711)
+        value, assumptions = limit(ratio + (log(u) + log(1 / u)), u, 0, :right)
+        numeric = wide_value(value)
+        @test isfinite(numeric) && isapprox(numeric, exp(BigFloat(-1)); rtol = 8 * eps(Float64))
+        @test false ∉ assumptions
+    end
 end

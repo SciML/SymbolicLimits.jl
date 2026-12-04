@@ -666,6 +666,21 @@ function contains_log_of_nonadditive_argument(expr)
     return any(contains_log_of_nonadditive_argument, args)
 end
 
+function contains_exp_outside_log(expr)
+    iscall(expr) || return false
+    op = operation(expr)
+    op == exp && return true
+    op == log && return false
+    return any(contains_exp_outside_log, arguments(expr))
+end
+
+function contains_exp_quotient(expr)
+    iscall(expr) || return false
+    args = arguments(expr)
+    (isdiv(expr) && all(contains_exp_outside_log, args)) && return true
+    return any(contains_exp_quotient, args)
+end
+
 """
     get_leading_exponent(expr, ω, h, assumptions)
 
@@ -737,7 +752,8 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             error("Not implemented: $op")
         end
     elseif isadd(expr)
-        if h !== nothing && contains_log_of_nonadditive_argument(expr)
+        if h !== nothing && contains_log_of_nonadditive_argument(expr) &&
+                !contains_exp_quotient(expr)
             # The logarithm can cancel against the exponent defining the basis.
             residual = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
             zero_equivalence(residual, assumptions) && return Inf
