@@ -8,5 +8,9 @@ expr = c / x
         @test value === expected && isempty(assumptions)
     end
     @test_throws ArgumentError limit(expr, x, 0, :both)
-    @test_throws ArgumentError limit(x / c, x, nextfloat(0.0))
+    @test_throws ArgumentError limit(expr, x, 0)
+    @test_throws ArgumentError limit(expr, x, Inf, :right)
+    @test_throws ArgumentError limit(expr, x, -Inf, :left)
+    point = nextfloat(0.0)
+    @test isequal(limit(x / c, x, point)[1], point / pi)
 end

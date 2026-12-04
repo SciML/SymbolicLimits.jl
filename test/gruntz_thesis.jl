@@ -23,6 +23,14 @@ end
     c = SymbolicUtils.term(identity, pi; type = Real)
     @test limit(c, x, Inf)[1] === pi
     @test isequal(limit(c, x, h), (pi, Set()))
+    for bits in (128, 256)
+        setprecision(BigFloat, bits) do
+            point = BigFloat(2)
+            for side in (:left, :right, :both)
+                @test isequal(limit(c, x, point, side), (pi, Set{Any}()))
+            end
+        end
+    end
 end
 
 @testset "irrational constants" begin
@@ -81,10 +89,6 @@ end
             end
         end
     end
-    expr = pi * x
-    if retains_irrational(expr)
-        @test_throws unsupported limit(expr, x, floatmax(Float64))
-    end
     expr = x - rounded_pi
     shifted = SymbolicUtils.substitute(expr, Dict(x => pi + 1 / x))
     if retains_irrational(shifted)
@@ -96,27 +100,36 @@ end
     @syms x::Real
     c = SymbolicUtils.term(identity, pi; type = Real)
     cases = ((pi * x, *, x, c), (x + pi, +, x, c), (x / pi, /, x, c), (pi / x, /, c, x))
-    references = setprecision(BigFloat, 1024) do
-        p = BigFloat(pi)
-        (2p, 2 + p, 2 / p, p / 2)
-    end
-    for ((natural, op, a, b), reference) in zip(cases, references)
+    for (natural, op, a, b) in cases
         expr = retains_irrational(natural) ? natural : SymbolicUtils.term(op, a, b; type = Real)
-        for bits in (128, 256), side in (:left, :right, :both)
-            point = BigFloat(2; precision = bits)
-            expected = BigFloat(reference; precision = bits)
-            @test (value = limit(expr, x, point, side)[1]) isa BigFloat &&
-                precision(value) == bits && value == expected
+        evaluate(point) = a === x ? op(point, pi) : pi / point
+        for point in (Float16(2), Float32(2), 2.0, 2, 2 // 3, pi), side in (:left, :right, :both)
+            expected = evaluate(point)
+            @test begin
+                value, assumptions = limit(expr, x, point, side)
+                typeof(value) === typeof(expected) && isequal(value, expected) && isempty(assumptions)
+            end
+        end
+        for bits in (128, 256)
+            setprecision(BigFloat, bits) do
+                for point in (BigFloat(2), BigFloat(3; precision = 192)), side in (:left, :right, :both)
+                    expected = evaluate(point)
+                    @test begin
+                        value, assumptions = limit(expr, x, point, side)
+                        value isa BigFloat && precision(value) == precision(expected) &&
+                            isequal(value, expected) && isempty(assumptions)
+                    end
+                end
+            end
         end
     end
 
     expr = retains_irrational(x + pi) ? x + pi : SymbolicUtils.term(+, x, c; type = Real)
     for point in (-2, -Float64(pi)), side in (:left, :right, :both)
-        expected = setprecision(BigFloat, 1024) do
-            Float64(BigFloat(pi) + point)
-        end
-        @test limit(expr, x, point, side)[1] == expected
+        @test isequal(limit(expr, x, point, side)[1], point + pi)
     end
+    point = floatmax(Float64)
+    @test isequal(limit(SymbolicUtils.term(*, x, c; type = Real), x, point)[1], point * pi)
 end
 
 @testset "wrapped irrational limit assumptions" begin

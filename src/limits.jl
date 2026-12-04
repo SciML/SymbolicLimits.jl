@@ -90,50 +90,17 @@ function irrational_limit(expr, var, h, side)
     end
     h isa Union{Float16, Float32, Float64, BigFloat, Integer, Rational, AbstractIrrational} &&
         !isnan(h) || throw(unsupported_irrational_limit())
-    T = promote_type(typeof(h), typeof(constant))
-    bits = h isa BigFloat ? precision(h) : precision(T)
     pole = reciprocal && iszero(h)
-    if pole
-        side ∈ (:left, :right) || throw(unsupported_irrational_limit())
-        h = side === :left ? -0.0 : 0.0
+    if pole || isinf(h)
+        pole && side ∉ (:left, :right) && throw(unsupported_irrational_limit())
+        negative = pole ? side === :left : signbit(h)
+        negative = xor(negative, op !== (+) && signbit(float(constant)))
+        T = promote_type(typeof(h), typeof(constant))
+        magnitude = reciprocal && !pole ? zero(T) : T(Inf)
+        return (negative ? -magnitude : magnitude), assumptions
     end
-    value = round_irrational_limit(op, h, constant, variable_first, T, bits)
-    if !pole && isfinite(h)
-        isfinite(value) && (!iszero(value) || (op !== (+) && iszero(h))) ||
-            throw(unsupported_irrational_limit())
-    end
+    value = reciprocal ? constant / h : op(h, constant)
     return value, assumptions
-end
-
-irrational_limit_bounds(x) = (BigFloat(x, RoundDown), BigFloat(x, RoundUp))
-function irrational_limit_bounds(x::AbstractIrrational)
-    value = convert(BigFloat, x)
-    return prevfloat(value), nextfloat(value)
-end
-
-function round_irrational_limit(op, h, constant, variable_first, T, bits)
-    rounding_mode = rounding(BigFloat)
-    work_bits = 2bits + 32
-    if h isa Rational
-        work_bits = max(work_bits, ndigits(numerator(h); base = 2), ndigits(denominator(h); base = 2))
-    end
-    return setprecision(BigFloat, work_bits) do
-        setrounding(BigFloat, RoundNearest) do
-            point, coeff = irrational_limit_bounds(h), irrational_limit_bounds(constant)
-            a, b = variable_first ? (point, coeff) : (coeff, point)
-            # Each operation attains its extrema at the corners if the denominator does not cross zero.
-            op === (/) && b[1] < 0 < b[2] && throw(unsupported_irrational_limit())
-            low, high = map((RoundDown, RoundUp), (minimum, maximum)) do direction, bound
-                setrounding(BigFloat, direction) do
-                    bound(op(x, y) for x in a for y in b)
-                end
-            end
-            round_result(x) = T === BigFloat ? BigFloat(x, rounding_mode; precision = bits) : T(x)
-            lower, upper = round_result(low), round_result(high)
-            !isnan(lower) && isequal(lower, upper) || throw(unsupported_irrational_limit())
-            lower
-        end
-    end
 end
 
 function isknownzero(expr)
