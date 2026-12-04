@@ -59,14 +59,9 @@ end
 struct LimitAssumptions
     recorded::Set{Any}
     zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Bool}}
-    basis_zero_cache::IdDict{Tuple{BasicSymbolic, BasicSymbolic, Any}, Tuple{Bool, Bool}}
 end
 
-LimitAssumptions() = LimitAssumptions(
-    Set{Any}(),
-    IdDict{BasicSymbolic, Tuple{Bool, Bool}}(),
-    IdDict{Tuple{BasicSymbolic, BasicSymbolic, Any}, Tuple{Bool, Bool}}()
-)
+LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}())
 function Base.push!(assumptions::LimitAssumptions, condition)
     push!(assumptions.recorded, condition)
     return assumptions
@@ -664,6 +659,13 @@ function get_series_term(
     return i == 0 ? expr : zero(Field)
 end
 
+function contains_log_of_nonadditive_argument(expr)
+    iscall(expr) || return false
+    args = arguments(expr)
+    (operation(expr) == log && !isadd(only(args))) && return true
+    return any(contains_log_of_nonadditive_argument, args)
+end
+
 """
     get_leading_exponent(expr, ω, h, assumptions)
 
@@ -692,7 +694,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
 
-    zero_equivalence(expr, ω, h, assumptions) && return Inf
+    zero_equivalence(expr, assumptions) && return Inf
 
     if isconstant(expr)
         return get_leading_exponent(unwrap_const(expr), ω, h, assumptions)
@@ -735,6 +737,11 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             error("Not implemented: $op")
         end
     elseif isadd(expr)
+        if h !== nothing && contains_log_of_nonadditive_argument(expr)
+            # The logarithm can cancel against the exponent defining the basis.
+            residual = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
+            zero_equivalence(residual, assumptions) && return Inf
+        end
         exponent = minimum(
             get_leading_exponent(arg, ω, h, assumptions)
                 for arg in arguments(expr)
@@ -807,35 +814,6 @@ function zero_equivalence(expr, assumptions)
     result, condition = zero_equivalence_result(expr, assumptions)
     push!(assumptions, condition)
     return result
-end
-
-substitute_series_basis(expr, ω, h) = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
-
-function zero_equivalence(expr, ω, h, assumptions)
-    return zero_equivalence(h === nothing ? expr : substitute_series_basis(expr, ω, h), assumptions)
-end
-
-function zero_equivalence(expr, ω, h, assumptions::LimitAssumptions)
-    h === nothing && return zero_equivalence(expr, assumptions)
-    result, condition = get!(assumptions.basis_zero_cache, (expr, ω, h)) do
-        candidate = if h isa BasicSymbolic && !isconstant(h) && basis_only_arithmetic(expr, ω)
-            expr
-        else
-            substitute_series_basis(expr, ω, h)
-        end
-        return isknownzero(candidate) ? (true, true) : zero_equivalence_result(candidate, assumptions)
-    end
-    push!(assumptions, condition)
-    return result
-end
-
-function basis_only_arithmetic(expr, ω)
-    # A varying positive basis preserves zero identities of arithmetic expressions in ω alone.
-    return recursive(expr) do f, node
-        issym(node) && return isequal(node, ω)
-        iscall(node) || return true
-        return operation(node) in (+, -, *, /, ^, exp) && all(f, arguments(node))
-    end
 end
 
 zero_equivalence_result(expr, assumptions) = zero_equivalence_result(expr)

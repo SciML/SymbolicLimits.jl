@@ -20,6 +20,7 @@ using Test
 @test limit(exp(log(u)), u, Inf)[1] == Inf
 
 @test limit(exp(log(u)) / u, u, 0, :right)[1] == 1
+@test limit(exp(log(-u)) / u, u, 0, :left)[1] == -1
 @test limit(u * exp(-log(u)), u, 0, :right)[1] == 1
 @test limit((exp(log(u)) - u) / u^2, u, 0, :right)[1] == 0
 @test limit((exp(log(u) + u) - u - u^2) / u^3, u, 0, :right)[1] == 0.5
@@ -47,7 +48,14 @@ using Test
             BigFloat(SymbolicUtils.unwrap_const(expr))
     end
 
-    value = limit(exp(log(u) + 710) / exp(log(u) + 711), u, 0, :right)[1]
-    numeric = wide_value(value)
-    @test isfinite(numeric) && Float64(numeric) ≈ exp(-1)
+    for expr in (
+            exp(log(u) + 710) / exp(log(u) + 711),
+            exp(log(u) - 746) / exp(log(u) - 745),
+            exp(log(u) + 710 + u) / exp(log(u) + 711),
+        )
+        @testset "$expr" begin
+            numeric = wide_value(limit(expr, u, 0, :right)[1])
+            @test isfinite(numeric) && isapprox(numeric, exp(-1); rtol = 8 * eps(Float64))
+        end
+    end
 end
