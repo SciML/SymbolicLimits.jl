@@ -199,8 +199,8 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         # This will fail if leading_coefficient is not scalar, oh well, we'll solve that error later. Inf sign kinda matters.
         copysign(Inf, lc_sign), lc_sign
     elseif exponent > 0
-        value = zero(Field)
-        (lc_sign isa BasicSymbolic ? value : copysign(value, lc_sign)), lc_sign
+        # This will fail if leading_coefficient is not scalar, oh well, we'll solve that error later. We can always drop zero sign
+        copysign(zero(Field), lc_sign), lc_sign
     else
         leading_coefficient, lc_sign
     end
@@ -589,17 +589,12 @@ function get_series_term(
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                base_exponent = get_leading_exponent(base, ω, h, assumptions)
-                base_exponent === Inf && return zero(Field)
-                degree = Int(i - exponent * base_exponent)
-                degree < 0 && return zero(Field)
-                degree == 0 &&
-                    return get_series_term(base, ω, h, base_exponent, assumptions)^exponent
-                base_terms = [
-                    get_series_term(base, ω, h, base_exponent + j, assumptions)
-                        for j in 0:degree
-                ]
-                last(truncated_series_power(base_terms, Int(exponent)))
+                t = i ÷ exponent
+                if t * exponent == i # integral
+                    get_series_term(base, ω, h, t, assumptions)^exponent
+                else
+                    zero(Field)
+                end
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -760,16 +755,6 @@ function get_leading_exponent(expr::Field, ω::BasicSymbolic{T}, h, assumptions)
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
     return zero_equivalence(expr, assumptions) ? Inf : 0
-end
-
-truncated_series_product(a, b) =
-    [sum(a[j] * b[i - j + 1] for j in 1:i) for i in eachindex(a, b)]
-
-function truncated_series_power(terms, power)
-    isodd(power) || return truncated_series_power(truncated_series_product(terms, terms), power ÷ 2)
-    power == 1 && return terms
-    rest = truncated_series_power(truncated_series_product(terms, terms), power ÷ 2)
-    return truncated_series_product(terms, rest)
 end
 
 _log(x) = _log(x, nothing, nothing)

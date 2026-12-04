@@ -53,17 +53,6 @@ function limit end
 
 limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
-function _bigfloat_limit_point(var, h)
-    if issym(var) && symtype(var) <: BigFloat && h isa Real &&
-            (h isa Integer || h isa AbstractFloat || h isa Rational)
-        h isa BigFloat && return h
-        isfinite(h) || return h
-        point = BigFloat(h)
-        point == h && return point
-    end
-    return h
-end
-
 function _finite_limit(expr, var, h, side, axis)
     step = 1 / axis
     if side == :left
@@ -92,13 +81,13 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) wher
                 throw(ArgumentError("Cannot take limit on the $side side of Inf"))
             limit_inf(expr, var)
         end
-    elseif h isa BigFloat && isfinite(h) && precision(h) > precision(BigFloat)
-        _finite_limit(expr, var, h, side, var)
     else
-        axis = issym(var) && symtype(var) <: AbstractFloat ?
-            SymbolicUtils.Sym{T}(gensym(); type = Real) : var
-        point = _bigfloat_limit_point(var, h)
-        _finite_limit(expr, var, point, side, axis)
+        axis = if issym(var) && symtype(var) <: Union{Float32, Float64} && !(h isa BigFloat)
+            SymbolicUtils.Sym{T}(gensym(); type = Real)
+        else
+            var
+        end
+        _finite_limit(expr, var, h, side, axis)
     end
 end
 

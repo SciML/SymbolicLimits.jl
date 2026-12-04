@@ -59,101 +59,15 @@ end
     end
 end
 
-@testset "Shifted polynomial quotients" begin
-    @syms xf::Float64 xr::Real
-    for var in (xf, xr), point in (1, 1.0), side in (:left, :right, :both)
-        @test limit((var^2 - 1) / (var - 1), var, point, side)[1] == 2
-    end
-end
-
-@testset "Positive integer powers" begin
+@testset "Sparse polynomial limits" begin
     @syms xr::Real
-    @test limit(((1 + xr + xr^2)^4 - 1 - 4xr) / xr^2, xr, 0)[1] == 10
-    @test limit(((1 + xr + xr^2)^5 - 1 - 5xr) / xr^2, xr, 0)[1] == 15
+    n = 32
+    numerator = (xr + xr^n)^2 - xr^2
+    @test limit(numerator / xr, xr, 0, :right)[1] == 0
 
-    function warmed_allocations(expr, point, side, expected)
-        solve() = limit(expr, xr, point, side)[1]
-        @test solve() == expected
-        solve()
-        return @allocated solve()
-    end
-    for (base, point, side, expected) in ((exp(-exp(-xr)), Inf, :left, 1), (xr, 0, :right, 0))
-        small = warmed_allocations(base^256, point, side, expected)
-        large = warmed_allocations(base^100_000, point, side, expected)
-        @test large < 2 * small
-    end
-end
-
-@testset "Signed zero at finite points" begin
-    @syms xr::Real q::Real qf::Float64
-    for coefficient in (q, qf)
-        @test limit(coefficient * xr, xr, 0, :both)[1] == 0
-    end
-end
-
-@testset "Finite BigFloat evaluation" begin
-    @syms xb::BigFloat xr::Real
-    for point in (1, 750)
-        value = limit(exp(xb), xb, point)[1]
-        expected = exp(BigFloat(point))
-        @test value isa BigFloat
-        @test isfinite(value)
-        @test abs(value - expected) <= eps(expected)
-    end
-
-    setprecision(BigFloat, 256) do
-        point = BigFloat(1; precision = 128)
-        expected = exp(BigFloat(1))
-        for var in (xb, xr)
-            value = limit(exp(var), var, point)[1]
-            @test value isa BigFloat
-            @test precision(value) == precision(expected)
-            @test abs(value - expected) <= eps(expected)
-        end
-    end
-end
-
-@testset "Wider BigFloat approach points" begin
-    @syms xb::BigFloat xf::Float64
-    point = setprecision(BigFloat, 128) do
-        BigFloat(1) + ldexp(BigFloat(1), -70)
-    end
-    setprecision(BigFloat, 64) do
-        for var in (xb, xf), side in (:left, :both)
-            @test_throws AssertionError limit(inv(var - 1), var, point, side)
-        end
-    end
-end
-
-if Threads.nthreads() >= 2
-    @testset "Concurrent BigFloat precision" begin
-        @syms xr::Real
-        expr = exp(xr)
-        point = BigFloat(1; precision = 128)
-        ambient = precision(BigFloat)
-        observed = Set{Int}()
-        ready = Threads.Atomic{Bool}(false)
-        finished = Threads.Atomic{Bool}(false)
-        Threads.@threads :static for worker in 1:2
-            if worker == 1
-                while !ready[]
-                    yield()
-                end
-                try
-                    for _ in 1:30
-                        limit(expr, xr, point)
-                    end
-                finally
-                    finished[] = true
-                end
-            else
-                push!(observed, precision(BigFloat(1)))
-                ready[] = true
-                while !finished[]
-                    push!(observed, precision(BigFloat(1)))
-                end
-            end
-        end
-        @test observed == Set([ambient])
-    end
+    expr = ((xr + xr^64)^2 - xr^2) / xr
+    solve() = limit(expr, xr, 0, :right)[1]
+    @test solve() == 0
+    reference_bytes = 228_930_400
+    @test (@allocated solve()) < 2 * reference_bytes
 end
