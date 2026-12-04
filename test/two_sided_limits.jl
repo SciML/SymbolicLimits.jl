@@ -48,6 +48,15 @@ end
             @test limit(exp(log(var^2)), var, 0, side)[1] == 0
             @test_throws DomainError limit(exp(log(-var^2)), var, 0, side)
         end
+        @test limit(exp(log(xr)), xr, Inf)[1] == Inf
+
+        mixed = ((xr + xr^2)^2 - xr^2) / xr^3
+        for step in (1 / xr, -1 / xr)
+            at_step(expr) = SymbolicUtils.substitute(expr, Dict(xr => step))
+            @test SymbolicLimits.monomial_sign(at_step(xr^2), xr) == 1
+            @test SymbolicLimits.monomial_sign(at_step(-xr^2), xr) == -1
+            @test SymbolicLimits.monomial_sign(at_step(mixed), xr) == 0
+        end
     end
 
     @testset "Assumptions use only caller variables" begin
