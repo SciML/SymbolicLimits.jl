@@ -601,7 +601,7 @@ function get_series_term(
                         for base_degree in 0:result_degree
                             next_terms[result_degree + 1] +=
                                 power_terms[result_degree - base_degree + 1] *
-                                    base_terms[base_degree + 1]
+                                base_terms[base_degree + 1]
                         end
                     end
                     power_terms = next_terms

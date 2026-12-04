@@ -53,6 +53,33 @@ function limit end
 
 limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
+function _bigfloat_limit_point(var, h)
+    if issym(var) && symtype(var) <: BigFloat && h isa Real &&
+            (h isa Integer || h isa AbstractFloat || h isa Rational)
+        h isa BigFloat && return h
+        isfinite(h) || return h
+        point = BigFloat(h)
+        point == h && return point
+    end
+    return h
+end
+
+function _finite_limit(expr, var, h, side, axis)
+    step = 1 / axis
+    if side == :left
+        return limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis)
+    elseif side == :right
+        return limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis)
+    end
+    @assert side ∈ (:both, _AUTO)
+    assumptions = LimitAssumptions()
+    left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis, assumptions)
+    right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis, assumptions)
+    limits_equal(left, right, assumptions) ||
+        throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
+    return right, assumptions.recorded
+end
+
 function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) where {T}
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
     return if isinf(h)
@@ -68,19 +95,13 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) wher
     else
         axis = issym(var) && symtype(var) <: AbstractFloat ?
             SymbolicUtils.Sym{T}(gensym(); type = Real) : var
-        step = 1 / axis
-        if side == :left
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis)
-        elseif side == :right
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis)
+        point = _bigfloat_limit_point(var, h)
+        if point isa BigFloat
+            setprecision(BigFloat, precision(point)) do
+                _finite_limit(expr, var, point, side, axis)
+            end
         else
-            @assert side ∈ (:both, _AUTO)
-            assumptions = LimitAssumptions()
-            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis, assumptions)
-            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis, assumptions)
-            limits_equal(left, right, assumptions) ||
-                throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
-            right, assumptions.recorded
+            _finite_limit(expr, var, point, side, axis)
         end
     end
 end

@@ -51,3 +51,39 @@ end
         @test all(assumption -> SymbolicUtils.search_variables(assumption) ⊆ caller_variables, assumptions)
     end
 end
+
+@testset "Shifted polynomial quotients" begin
+    @syms xf::Float64 xr::Real
+    for var in (xf, xr), point in (1, 1.0), side in (:left, :right, :both)
+        @test limit((var^2 - 1) / (var - 1), var, point, side)[1] == 2
+    end
+end
+
+@testset "Finite BigFloat evaluation" begin
+    @syms xb::BigFloat
+    for point in (1, 750)
+        value = limit(exp(xb), xb, point)[1]
+        expected = exp(BigFloat(point))
+        @test value isa BigFloat
+        @test isfinite(value)
+        @test abs(value - expected) <= eps(expected)
+    end
+
+    point = big"1.0"
+    value = limit(exp(xb), xb, point)[1]
+    expected = exp(point)
+    @test value isa BigFloat
+    @test isfinite(value)
+    @test abs(value - expected) <= eps(expected)
+
+    wide_point = setprecision(BigFloat, 512) do
+        BigFloat(1)
+    end
+    wide_value = limit(exp(xb), xb, wide_point)[1]
+    @test precision(wide_value) == precision(wide_point)
+    wide_within_one_ulp = setprecision(BigFloat, precision(wide_point)) do
+        expected = exp(wide_point)
+        abs(wide_value - expected) <= eps(expected)
+    end
+    @test wide_within_one_ulp
+end
