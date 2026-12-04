@@ -137,6 +137,13 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
+    if issym(x) && is_exp(expr)
+        arg = only(arguments(expr))
+        if iscall(arg) && operation(arg) === log
+            log_arg = only(arguments(arg))
+            monomial_sign(log_arg, x) > 0 && return signed_limit_inf(log_arg, x, assumptions)
+        end
+    end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
     isempty(Ω) && return (expr, sign(expr))
     ω_val = last(Ω)
@@ -198,6 +205,20 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         leading_coefficient, lc_sign
     end
     return res
+end
+
+# Sign of `c * x^k` as `x` approaches infinity, or zero when `expr` does not have that form.
+function monomial_sign(expr, x)
+    expr = unwrap_const(expr)
+    expr isa Real && return isfinite(expr) ? Int(sign(expr)) : 0
+    expr === x && return 1
+    iscall(expr) || return 0
+    op, args = operation(expr), arguments(expr)
+    (op === (*) || op === (/)) && return prod(arg -> monomial_sign(arg, x), args)
+    op === (^) || return 0
+    base_sign, exponent = monomial_sign(args[1], x), unwrap_const(args[2])
+    exponent isa Integer || return 0
+    return isodd(exponent) ? base_sign : abs(base_sign)
 end
 
 function is_mrv_member(expr, candidates, assumptions)

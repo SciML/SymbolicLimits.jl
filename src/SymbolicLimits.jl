@@ -53,7 +53,23 @@ function limit end
 
 limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
-function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
+function _finite_limit(expr, var, h, side, axis)
+    step = 1 / axis
+    if side == :left
+        return limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis)
+    elseif side == :right
+        return limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis)
+    end
+    @assert side ∈ (:both, _AUTO)
+    assumptions = LimitAssumptions()
+    left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - step)), axis, assumptions)
+    right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + step)), axis, assumptions)
+    limits_equal(left, right, assumptions) ||
+        throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
+    return right, assumptions.recorded
+end
+
+function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) where {T}
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
     return if isinf(h)
         if signbit(h)
@@ -66,19 +82,12 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
             limit_inf(expr, var)
         end
     else
-        if side == :left
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
-        elseif side == :right
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
+        axis = if issym(var) && symtype(var) <: Union{Float32, Float64} && !(h isa BigFloat)
+            SymbolicUtils.Sym{T}(gensym(); type = Real)
         else
-            @assert side ∈ (:both, _AUTO)
-            assumptions = LimitAssumptions()
-            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var, assumptions)
-            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var, assumptions)
-            limits_equal(left, right, assumptions) ||
-                throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
-            right, assumptions.recorded
+            var
         end
+        _finite_limit(expr, var, h, side, axis)
     end
 end
 
