@@ -95,6 +95,18 @@ end
     end
 end
 
+@testset "Wider BigFloat approach points" begin
+    @syms xb::BigFloat xf::Float64
+    point = setprecision(BigFloat, 128) do
+        BigFloat(1) + ldexp(BigFloat(1), -70)
+    end
+    setprecision(BigFloat, 64) do
+        for var in (xb, xf), side in (:left, :both)
+            @test_throws AssertionError limit(inv(var - 1), var, point, side)
+        end
+    end
+end
+
 if Threads.nthreads() >= 2
     @testset "Concurrent BigFloat precision" begin
         @syms xr::Real

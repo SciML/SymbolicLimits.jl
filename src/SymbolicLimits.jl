@@ -92,6 +92,8 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic{T}, h, side::Symbol) wher
                 throw(ArgumentError("Cannot take limit on the $side side of Inf"))
             limit_inf(expr, var)
         end
+    elseif h isa BigFloat && isfinite(h) && precision(h) > precision(BigFloat)
+        _finite_limit(expr, var, h, side, var)
     else
         axis = issym(var) && symtype(var) <: AbstractFloat ?
             SymbolicUtils.Sym{T}(gensym(); type = Real) : var
