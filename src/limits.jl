@@ -51,6 +51,41 @@ is_exp(expr::BasicSymbolic) = iscall(expr) && operation(expr) == exp
 isconstant(expr::BasicSymbolic) = !issym(expr) && !iscall(expr)
 isaddmul(expr::BasicSymbolic) = isadd(expr) || ismul(expr)
 
+wrapped_irrational(expr) = nothing
+function wrapped_irrational(expr::BasicSymbolic)
+    isterm(expr) && operation(expr) === identity || return nothing
+    args = arguments(expr)
+    length(args) == 1 || return nothing
+    value = unwrap_const(only(args))
+    return value isa AbstractIrrational ? value : nothing
+end
+
+has_wrapped_irrational(expr) = false
+has_wrapped_irrational(expr::BasicSymbolic) =
+    iscall(expr) && (wrapped_irrational(expr) !== nothing || any(has_wrapped_irrational, arguments(expr)))
+
+unsupported_irrational_limit() =
+    ArgumentError("This combination of an irrational constant and other terms is not supported")
+
+function irrational_limit_inf(expr, var, h)
+    assumptions = Set{Any}()
+    constant = wrapped_irrational(expr)
+    constant === nothing || return constant, assumptions
+    op = operation(expr)
+    args = arguments(expr)
+    (op === (+) || op === (*) || op === (/)) && length(args) == 2 ||
+        throw(unsupported_irrational_limit())
+    a, b = args
+    variable_first = a === var
+    variable_first || b === var || throw(unsupported_irrational_limit())
+    constant = wrapped_irrational(variable_first ? b : a)
+    constant === nothing && throw(unsupported_irrational_limit())
+    negative = xor(signbit(h), op !== (+) && signbit(float(constant)))
+    T = promote_type(typeof(h), typeof(constant))
+    magnitude = op === (/) && !variable_first ? zero(T) : T(Inf)
+    return (negative ? -magnitude : magnitude), assumptions
+end
+
 function isknownzero(expr)
     value = unwrap_const(SymbolicUtils.unwrap(expr))
     return (value isa Number || value isa AbstractArray) && iszero(value)
