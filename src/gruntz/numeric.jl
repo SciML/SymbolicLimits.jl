@@ -22,6 +22,13 @@
 
 const ConstantBounds = Tuple{BigFloat, BigFloat}
 
+struct NumericCache
+    precision::Int
+    rounding::RoundingMode
+    atoms::Dict{Atom, ConstantBounds}
+end
+NumericCache() = NumericCache(precision(BigFloat), rounding(BigFloat), Dict{Atom, ConstantBounds}())
+
 # MPFR rounds each primitive to an adjacent representable number. Stepping
 # outward also encloses the exact result at underflow and overflow.
 lower(x::BigFloat) = prevfloat(x)
@@ -80,6 +87,20 @@ function constant_bounds(q::Q)
 end
 
 function constant_bounds(a::Atom)
+    cache = CONTEXT[].numeric_cache
+    if cache !== nothing && cache.precision == precision(BigFloat) &&
+            cache.rounding === rounding(BigFloat) && a.kind !== :leaf &&
+            all(u -> ratconst(u::Sum) !== nothing, a.args)
+        bounds = get(cache.atoms, a, nothing)
+        bounds === nothing || return bounds
+        bounds = evaluate_atom_bounds(a)
+        bounds === nothing || (cache.atoms[a] = bounds)
+        return bounds
+    end
+    return evaluate_atom_bounds(a)
+end
+
+function evaluate_atom_bounds(a::Atom)
     if a.kind === :leaf
         h = a.head
         if h === Base.MathConstants.golden
