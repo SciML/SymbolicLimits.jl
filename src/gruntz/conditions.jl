@@ -707,14 +707,30 @@ function evaluate_constant_sign(s::Sum)
             sg === nothing || return sg
         end
     end
-    v = try
-        numval(s)
+    return try
+        checked_numeric_sign(s)
     catch err
         err isa FreeSymbol && return nothing
         err isa GruntzError && rethrow()
         throw(GruntzError("cannot evaluate constant $(skey(s))"))
     end
-    return resolved_numeric_sign(v)
+end
+
+function checked_numeric_sign(s::Sum)
+    length(s.t) <= 1 && return resolved_numeric_sign(numval(s))
+    bits = precision(BigFloat)
+    # Some atoms are evaluated in Float64 even when the surrounding sum uses BigFloat.
+    sg = separated_numeric_sign(s, min(bits, 53))
+    sg === nothing || return sg
+    @static if VERSION >= v"1.12"
+        if precision_refinable(s)
+            retry_bits = max(256, 2bits)
+            sg = setprecision(() -> separated_numeric_sign(s, retry_bits), BigFloat, retry_bits)
+            sg === nothing && throw(GruntzError("cannot resolve the sign of a numerical residual"))
+            return sg
+        end
+    end
+    return reference_numeric_sign(s)
 end
 
 function csign(s::Sum)::Int

@@ -63,3 +63,42 @@ end
         @test isequal(limit(sin(p * real_x) / real_x, real_x, 0), (p, Set{Any}()))
     end
 end
+
+@testset "Limit sign near numerical cancellation" begin
+    @syms x::Real
+    t(n) = SymbolicUtils.term(log, n; type = Real)
+    c = big"722211217755809866618217" // big"302231454903657293676544"
+    logs = t(10) - t(11) + t(12)
+    for bits in (80, 256)
+        setprecision(BigFloat, bits) do
+            @test limit(x * (logs - c), x, Inf) == (Inf, Set{Any}())
+            near_zero = Gruntz.from_term(logs - c)
+            @test Gruntz.zerostate(near_zero) === false
+            @test Gruntz.zerostate(Gruntz.from_term(t(30) - t(10) - t(3))) === true
+        end
+    end
+end
+
+@static if VERSION >= v"1.12"
+    @testset "Zero decision after rounding to zero" begin
+        rounded_log_two = big"837963523372001241319908" // big(2)^80
+        residual = Gruntz.from_term(SymbolicUtils.term(log, 2; type = Real) - rounded_log_two)
+        setprecision(BigFloat, 80) do
+            @test iszero(Gruntz.numval(residual))
+            @test Gruntz.zerostate(residual) === false
+        end
+    end
+end
+
+@testset "Linear assumptions with a shared variable" begin
+    ids = (2, 1, 3, 4, 5, 9, 10, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 31)
+    for order in (ids, reverse(ids))
+        signs = Pair{Any, Symbol}[]
+        for i in order
+            a = Symbol(:a, i)
+            push!(signs, :($a + h) => :positive, :($a + h - 1) => :negative)
+        end
+        push!(signs, :h => :positive, :k => :positive)
+        @test Gruntz.gruntz_limit(:((h + k) * x), :x, Inf; signs) == Inf
+    end
+end

@@ -174,18 +174,59 @@ function evaluate_atom(a::Atom)
         a.head === :lambertw ? lambertw_big(v) : a.head === :wexp ? wexp_big(v) :
         a.head === :cos ? cos(v) : throw(GruntzError("cannot evaluate $(a.head)"))
 end
-function numval(s::Sum)
-    acc = BigFloat(0)
-    for (m, c) in s.t
-        v = bigq(c)
-        for (a, e) in m.fs
-            u = numval(a)
-            v *= isone(e) ? u : u^bigq(e)
-        end
-        acc += v
+function numterm(m::Mono, c::Q)
+    v = bigq(c)
+    for (a, e) in m.fs
+        u = numval(a)
+        v *= isone(e) ? u : u^bigq(e)
     end
-    return acc
+    return v
 end
+
+function numval(s::Sum)
+    v = BigFloat(0)
+    for (m, c) in s.t
+        v += numterm(m, c)
+    end
+    return v
+end
+
+function separated_numeric_sign(s::Sum, bits::Int)
+    positive, negative = BigFloat(0), BigFloat(0)
+    for (m, c) in s.t
+        v = numterm(m, c)
+        if signbit(v)
+            negative += v
+        else
+            positive += v
+        end
+    end
+    total = positive + negative
+    # Scale the summation tolerance by the larger same-sign subtotal.
+    abs(total) > length(s.t) * ldexp(max(positive, -negative), 8 - bits) || return nothing
+    return resolved_numeric_sign(total)
+end
+
+function precision_refinable(a::Atom)
+    a.kind === :leaf && return a.head isa Real
+    return (a.kind === :base || a.head in (:exp, :log, :sin, :cos, :atan, :erf, :erfs, :gamma, :abs)) &&
+        all(precision_refinable, a.args)
+end
+precision_refinable(s::Sum) = all(m -> all(p -> precision_refinable(p.first), m.fs), keys(s.t))
+
+struct TextHashMono
+    mono::Mono
+    text::String
+end
+Base.isequal(a::TextHashMono, b::TextHashMono) = isequal(a.mono, b.mono)
+Base.hash(m::TextHashMono, h::UInt) = hash(m.text, h)
+
+function reference_numeric_sign(s::Sum)
+    terms = Dict(TextHashMono(m, monotext(m)) => c for (m, c) in s.t)
+    v = foldl((v, (m, c)) -> v + numterm(m.mono, c), terms; init = BigFloat(0))
+    return resolved_numeric_sign(v)
+end
+
 bigq(q::Q) = isinteger(q) ? BigFloat(numerator(q)) : BigFloat(numerator(q)) / BigFloat(denominator(q))
 
 # Does the atom contain a leaf that is certainly a free symbol? Decided without
