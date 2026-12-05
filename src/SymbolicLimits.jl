@@ -64,9 +64,9 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
     end
     wrapped && return irrational_limit(expr, var, h, side)
     has_wrapped_irrational(h) && throw(unsupported_irrational_limit())
-    function solve_at_infinity(shifted)
+    function solve_at_infinity(shifted, assumptions...)
         has_wrapped_irrational(shifted) && throw(unsupported_irrational_limit())
-        return limit_inf(shifted, var)
+        return limit_inf(shifted, var, assumptions...)
     end
     return if isinf(h)
         if signbit(h)
@@ -81,11 +81,12 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
             solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)))
         else
             @assert side ∈ (:both, _AUTO)
-            left = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)))
-            right = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)))
-            limits_equal(left[1], right[1], left[2]) ||
-                throw(ArgumentError("The left sided limit ($(left[1])) and right sided limit ($(right[1])) are not equal"))
-            right[1], union(left[2], right[2])
+            assumptions = LimitAssumptions()
+            left = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), assumptions)
+            right = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), assumptions)
+            limits_equal(left, right, assumptions) ||
+                throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
+            right, assumptions.recorded
         end
     end
 end
