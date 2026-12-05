@@ -255,7 +255,12 @@ function resolve_piecewise(e::Sum, x::Atom)
     function res(a::Atom)
         (a.kind === :fun && a.head in (:abs, :sign, :floor, :erf, :gamma, :sinint, :cosint, :erfi, :altsign, :lambertw, :carg, :expinti, :besselk, :besseli, :besselj, :airyai, :airybi, :airyaiprime, :airybiprime, :zeta, :polygamma, :polygammav, :cbrt, :li2, :uigamma)) ||
             return nothing
-        a.head === :uigamma && return subs_atoms(resolve_uigamma(subs_atoms(a.args[1]::Sum, res), subs_atoms(a.args[2]::Sum, res), x), res)
+        if a.head === :uigamma
+            s = subs_atoms(a.args[1]::Sum, res)
+            z = subs_atoms(a.args[2]::Sum, res)
+            result = resolve_uigamma(s, z, x)
+            return hasleaf(s, x.key) || hasleaf(z, x.key) ? subs_atoms(result, res) : result
+        end
         a.head === :carg && return resolve_carg(subs_atoms(a.args[1]::Sum, res), subs_atoms(a.args[2]::Sum, res), x)
         u = subs_atoms(a.args[1]::Sum, res)
         a.head === :altsign && return resolve_altsign(u, x)

@@ -79,6 +79,13 @@ function constant_bounds(q::Q)
     return q > 0 ? constant_bounds(lo, hi) : constant_bounds(-hi, -lo)
 end
 
+function trig_bounds(f, (lo, hi)::ConstantBounds)
+    # Sine and cosine have Lipschitz constant 1 on the real line.
+    v = f(lo)
+    width = upper(hi - lo)
+    return (max(-one(v), lower(lower(v) - width)), min(one(v), upper(upper(v) + width)))
+end
+
 function constant_bounds(a::Atom)
     if a.kind === :leaf
         h = a.head
@@ -113,10 +120,7 @@ function constant_bounds(a::Atom)
     elseif h === :erf
         return constant_bounds(lower(SpecialFunctions.erf(lo)), upper(SpecialFunctions.erf(hi)))
     elseif h === :sin || h === :cos
-        # Both functions have Lipschitz constant 1 on the real line.
-        v = h === :sin ? sin(lo) : cos(lo)
-        width = upper(hi - lo)
-        return (max(-one(v), lower(lower(v) - width)), min(one(v), upper(upper(v) + width)))
+        return trig_bounds(h === :sin ? sin : cos, b)
     elseif h === :abs
         return (lo <= 0 <= hi ? zero(lo) : min(abs(lo), abs(hi)), max(abs(lo), abs(hi)))
     elseif h === :sign
@@ -129,7 +133,7 @@ function constant_bounds(a::Atom)
         f == floor(hi) || return (zero(lo), one(hi))
         return add_bounds(b, (-f, -f))
     end
-    return nothing
+    return special_bounds(h, b, a.args)
 end
 
 function constant_bounds(s::Sum)
