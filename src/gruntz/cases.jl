@@ -63,10 +63,10 @@ function split_target(c::Sum; zerotest::Bool = false)
             length(possible_signs(t)) > 1 && return t
         end
     end
-    vars = Set{Mono}()
+    vars = Dict{String, Mono}()
     a, k0 = linform(c, vars)
     (length(a) == 1 && abs(k0) <= FM_TOL) || return c
-    for (at, _) in only(vars).fs
+    for (at, _) in only(values(vars)).fs
         atom_sign(at) === nothing || continue
         return at.kind === :leaf ? atomS(at) :
             at.kind === :base ? at.args[1]::Sum :

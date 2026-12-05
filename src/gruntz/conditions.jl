@@ -64,7 +64,7 @@ flip(rel::Symbol) = rel === :> ? :< : rel === :< ? :> : rel === :>= ? :<= : rel 
 
 # c scaled so that its first non-constant monomial has coefficient 1
 function normcond(c::Sum, rel::Symbol)
-    ms = sort!([m for m in keys(c.t) if !isempty(m.fs)]; by = monotext)
+    ms = sort!([m for m in keys(c.t) if !isempty(m.fs)]; by = m -> m.key)
     isempty(ms) && return Cond(c, rel)
     k = c.t[ms[1]]
     return Cond(scaleS(c, inv(k)), k < 0 ? flip(rel) : rel)
@@ -75,10 +75,10 @@ isparam(a::Atom, x::Atom = CONTEXT[].x) =
 
 # c as a linear form in its parameter monomials, their numeric factors evaluated:
 # (monomial key => coefficient, constant). `vars` collects the monomials.
-function linform(c::Sum, vars::Set{Mono})
-    d = Dict{Mono, BigFloat}()
+function linform(c::Sum, vars::Dict{String, Mono})
+    d = Dict{String, BigFloat}()
     k0 = BigFloat(0)
-    for (m, q) in ordered_terms(c.t)
+    for (m, q) in c.t
         v = bigq(q)
         fs = Pair{Atom, Q}[]
         for (a, e) in m.fs
@@ -89,25 +89,24 @@ function linform(c::Sum, vars::Set{Mono})
             k0 += v
         else
             pm = Mono(fs)
-            push!(vars, pm)
-            old = get(d, pm, nothing)
-            d[pm] = old === nothing ? v : old + v
+            vars[pm.key] = pm
+            d[pm.key] = get(d, pm.key, BigFloat(0)) + v
         end
     end
     return d, k0
 end
 
 
-ineqs(cd::Cond, vars::Set{Mono}) = cond_ineqs(cd.c, cd.rel, vars)
+ineqs(cd::Cond, vars::Dict{String, Mono}) = cond_ineqs(cd.c, cd.rel, vars)
 # c rel 0, and a condition on a log of a parameter also as one on the parameter (see
 # `delog`): log(b) - log(a) >= 0 also as b - a >= 0
-function cond_ineqs(c::Sum, rel::Symbol, vars::Set{Mono})
+function cond_ineqs(c::Sum, rel::Symbol, vars::Dict{String, Mono})
     out = ineqs(c, rel, vars)
     dl = delog(c)
     dl === nothing || append!(out, ineqs(dl[1], dl[2] < 0 ? flip(rel) : rel, vars))
     return out
 end
-function ineqs(c::Sum, rel::Symbol, vars::Set{Mono})
+function ineqs(c::Sum, rel::Symbol, vars::Dict{String, Mono})
     a, k = linform(c, vars)
     return rel === :> ? [Ineq(a, k, true)] :
         rel === :< ? [Ineq(negate(a), -k, true)] :
@@ -120,7 +119,7 @@ end
 # v = ±exp(-r/k), log being increasing: (p - v, σ), or nothing. log(b) - log(a) has the
 # sign of b - a, log(a) - 1 that of a - exp(1), 2log(a) - log(b) that of a - sqrt(b).
 function delog(c::Sum)
-    for (m, k) in sort!(collect(c.t); by = p -> monotext(p.first))
+    for (m, k) in sort!(collect(c.t); by = p -> p.first.key)
         (length(m.fs) == 1 && isone(m.fs[1].second)) || continue
         pw = param_of(m.fs[1].first)
         (pw === nothing || pw[2] === :id) && continue
@@ -178,17 +177,17 @@ function mono_sign(m::Mono)
 end
 
 # the signs of the monomials that are not a single parameter, from their factors
-function fact_ineqs(vars::Set{Mono})
+function fact_ineqs(vars::Dict{String, Mono})
     out = Ineq[]
-    for m in vars
+    for (key, m) in vars
         (length(m.fs) == 1 && isone(m.fs[1].second) && m.fs[1].first.kind === :leaf) && continue
         sg = mono_sign(m)
         if sg !== nothing
-            push!(out, Ineq(Dict{Mono, BigFloat}(m => BigFloat(sg)), BigFloat(0), true))
+            push!(out, Ineq(Dict{String, BigFloat}(key => BigFloat(sg)), BigFloat(0), true))
         else
             # factors of undecided sign with even exponents: σ m ≥ 0 (a², a² b for b > 0)
             sg = mono_sign(Mono(filter(p -> !(isone(denominator(p.second)) && iseven(numerator(p.second))), m.fs)))
-            sg === nothing || push!(out, Ineq(Dict{Mono, BigFloat}(m => BigFloat(sg)), BigFloat(0), false))
+            sg === nothing || push!(out, Ineq(Dict{String, BigFloat}(key => BigFloat(sg)), BigFloat(0), false))
         end
     end
     return out
@@ -211,7 +210,7 @@ function _satisfiable(clist::Vector{Tuple{Sum, Symbol}}, domain)
         c, rest = clist[i][1], deleteat!(copy(clist), i)
         return satisfiable(push!(copy(rest), (c, :<)); domain) || satisfiable(push!(rest, (c, :>)); domain)
     end
-    vars = Set{Mono}()
+    vars = Dict{String, Mono}()
     base = Ineq[]
     for cd in CONTEXT[].conds
         append!(base, ineqs(cd, vars))
@@ -305,7 +304,7 @@ function _possible_signs(s::Sum, facts::Bool)
         σ == 1 || return sort!([-p for p in possible_signs(s2)])
         s = s2
     end
-    vars = Set{Mono}()
+    vars = Dict{String, Mono}()
     base = Ineq[]
     for cd in CONTEXT[].conds
         append!(base, ineqs(cd, vars))
@@ -694,48 +693,14 @@ function polydiv_exact(N::Sum, d::Sum)
 end
 
 function approximate_constant_sign(s::Sum)
-    cache = numeric_cache()
-    cache === nothing && return evaluate_constant_sign(s)
-    return get!(() -> evaluate_constant_sign(s), cache.signs, s)
-end
-
-function evaluate_constant_sign(s::Sum)
-    # Julia 1.12 scopes the do-block precision to the current task.
-    @static if VERSION >= v"1.12"
-        if precision(BigFloat) > 64 && rounding(BigFloat) === RoundNearest
-            sg = setprecision(() -> low_precision_log_sign(s), BigFloat, 64)
-            sg === nothing || return sg
-        end
-    end
-    return try
-        checked_numeric_sign(s)
+    v = try
+        numval(s)
     catch err
         err isa FreeSymbol && return nothing
         err isa GruntzError && rethrow()
         throw(GruntzError("cannot evaluate constant $(skey(s))"))
     end
-end
-
-function checked_numeric_sign(s::Sum)
-    bits = precision(BigFloat)
-    if length(s.t) <= 1
-        v = numval(s)
-        abs(v) > ldexp(one(v), 8 - bits) && return resolved_numeric_sign(v)
-    else
-        v, scale = numeric_subtotals(s)
-        # Some atoms are evaluated in Float64 even when the sum uses BigFloat.
-        separated_from_zero(s, v, scale, min(bits, 53)) && return resolved_numeric_sign(v)
-    end
-    @static if VERSION >= v"1.12"
-        if precision_refinable(s)
-            refined = refined_subtotals(s, bits)
-            refined === nothing && throw(GruntzError("cannot resolve the sign of a numerical residual"))
-            return resolved_numeric_sign(refined)
-        end
-        return resolved_numeric_sign(v)
-    else
-        return resolved_numeric_sign(length(s.t) <= 1 ? v : reference_numeric_value(s))
-    end
+    return resolved_numeric_sign(v)
 end
 
 function csign(s::Sum)::Int
@@ -774,7 +739,7 @@ end
 # when |q| is taken as q or as -q; or nothing
 function abs_cancel(s::Sum)
     seen = Set{String}()
-    for (m, _) in ordered_terms(s.t), (a, _) in m.fs
+    for m in keys(s.t), (a, _) in m.fs
         (a.kind === :fun && a.head === :abs && !(a.key in seen)) || continue
         push!(seen, a.key)
         q = a.args[1]::Sum
@@ -1009,7 +974,7 @@ function solve_linear(c::Sum)
 end
 
 function solve_zero_simple(c::Sum)
-    for (m, k) in sort!(collect(c.t); by = p -> monotext(p.first))
+    for (m, k) in sort!(collect(c.t); by = p -> p.first.key)
         length(m.fs) == 1 || continue
         a, e = m.fs[1]
         pw = param_of(a)

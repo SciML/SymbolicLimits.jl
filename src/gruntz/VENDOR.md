@@ -13,15 +13,8 @@ construction uses the concrete term type in place of Julia's private
 `Base.typename` API. The SymbolicUtils adapter and the public dispatch live
 outside this directory.
 
-Monomials and sums use structural keys in canonical arithmetic, series, limit
-and sign lookups, and the linear inequalities for parameters. Text ordering
-determines how conditions and output terms are presented. Constant signs
-and numeric atom values are memoized within one assumption context, at its
-BigFloat precision and rounding mode. On Julia 1.12 and later, signs of short
-logarithmic sums can be resolved in a task-scoped 64-bit evaluation with a
-roundoff guard. Numeric sums are reduced in monomial factor order. When an
-atom's argument or a constant sign is close to cancellation, refinable terms
-are evaluated at higher task-local precision. Julia versions with global
-BigFloat precision use the reference text-key order for ambiguous sums.
-Canonical arithmetic and substitution reuse exact identities and accumulate
-terms in a single dictionary where possible.
+Monomial and series exponent keys compare by structure and hash by their text
+so dictionaries retain the term order used for numerical evaluation. Limit
+and parameter sign caches use structural sum keys. Numeric atom values with
+rational arguments are memoized within one assumption context at its BigFloat
+precision and rounding mode.

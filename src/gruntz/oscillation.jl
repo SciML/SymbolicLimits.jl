@@ -129,7 +129,7 @@ function rate(R::OscRater, s::Sum)::Rated
     end
     P0 = get(groups, ONEMONO, zeroS())
     cands = Rated[]
-    for (mo, k) in ordered_terms(groups)
+    for (mo, k) in groups
         (mo == ONEMONO || iszero(k)) && continue
         r = rate_mono(R, mo, Q(1))
         push!(cands, Rated(mulS(k, r.P), r.iv))

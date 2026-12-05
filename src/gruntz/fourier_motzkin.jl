@@ -25,54 +25,30 @@
 # ---------------------------------------------------------------------------
 # sum(a[v] * v) + k > 0 (strict) or >= 0
 struct Ineq
-    a::Dict{Mono, BigFloat}
+    a::Dict{String, BigFloat}
     k::BigFloat
     strict::Bool
 end
-negate(a::Dict{Mono, BigFloat}) = Dict{Mono, BigFloat}(v => -t for (v, t) in a)
+negate(a::Dict{String, BigFloat}) = Dict{String, BigFloat}(v => -t for (v, t) in a)
 
 const FM_TOL = 1.0e-40          # a Float64: a BigFloat constant is unsafe in precompiled code
-const FM_MAX_ROWS = 500
 
 # Fourier–Motzkin elimination: whether the inequalities have a real solution, the
 # monomials taken as independent variables. A system that grows too large is taken
 # to be feasible (nothing is pruned).
 function feasible(cs::Vector{Ineq})
-    counts = Dict{Mono, Tuple{Int, Int}}()
     while true
-        empty!(counts)
-        for c in cs, (u, t) in c.a
-            if t > FM_TOL
-                npos, nneg = get(counts, u, (0, 0))
-                counts[u] = (npos + 1, nneg)
-            elseif t < -FM_TOL
-                npos, nneg = get(counts, u, (0, 0))
-                counts[u] = (npos, nneg + 1)
-            end
-        end
-        isempty(counts) && break
-        v, best = first(keys(counts)), typemax(Int)
-        for (u, (npos, nneg)) in counts
-            rows = length(cs) - npos - nneg + npos * nneg
-            if rows < best || (rows == best && monomial_lt(u, v))
-                v, best = u, rows
-            end
-        end
-        best > FM_MAX_ROWS && return true
+        i = findfirst(c -> any(t -> abs(t) > FM_TOL, values(c.a)), cs)
+        i === nothing && break
+        v = first(u for (u, t) in cs[i].a if abs(t) > FM_TOL)
         pos, neg, rest = Ineq[], Ineq[], Ineq[]
         for c in cs
-            t = get(c.a, v, nothing)
-            if t !== nothing && t > FM_TOL
-                push!(pos, c)
-            elseif t !== nothing && t < -FM_TOL
-                push!(neg, c)
-            else
-                push!(rest, c)
-            end
+            t = get(c.a, v, BigFloat(0))
+            abs(t) <= FM_TOL ? push!(rest, c) : t > 0 ? push!(pos, c) : push!(neg, c)
         end
         for p in pos, n in neg
             tp, tn = p.a[v], -n.a[v]
-            a = Dict{Mono, BigFloat}()
+            a = Dict{String, BigFloat}()
             for (u, t) in p.a
                 u == v || (a[u] = get(a, u, BigFloat(0)) + t / tp)
             end
@@ -82,6 +58,7 @@ function feasible(cs::Vector{Ineq})
             push!(rest, Ineq(a, p.k / tp + n.k / tn, p.strict || n.strict))
         end
         cs = rest
+        length(cs) > 500 && return true
     end
     return all(c -> c.strict ? c.k > FM_TOL : c.k >= -FM_TOL, cs)
 end

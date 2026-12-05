@@ -33,34 +33,27 @@ struct Atom
     Atom(kind, head, args, key) = new(kind, head, args, key, hash(key))
 end
 Base.:(==)(a::Atom, b::Atom) = a === b || (a.digest == b.digest && a.key == b.key)
-Base.hash(a::Atom, h::UInt) = hash(a.digest, h)
+Base.hash(a::Atom, h::UInt) = iszero(h) ? a.digest : hash(a.key, h)
 
 # Factor vectors and term dictionaries are read-only once wrapped.
 struct Mono
     fs::Vector{Pair{Atom, Q}}   # sorted by atom key, exponents nonzero
+    key::String
     digest::UInt
+
     function Mono(fs::Vector{Pair{Atom, Q}})
-        h = hash(length(fs))
-        for (a, e) in fs
-            h = hash(e, hash(a, h))
+        key = if length(fs) == 1 && isone(only(fs).second)
+            string(only(fs).first.key, "^1//1")
+        else
+            join(("$(a.key)^$(e)" for (a, e) in fs), "*")
         end
-        return new(fs, h)
+        return new(fs, key, hash(key))
     end
 end
-Base.isequal(a::Mono, b::Mono) = a === b || (a.digest == b.digest && a.fs == b.fs)
+Base.isequal(a::Mono, b::Mono) = a === b || (a.key == b.key && a.fs == b.fs)
 Base.:(==)(a::Mono, b::Mono) = isequal(a, b)
-Base.hash(a::Mono, h::UInt) = hash(a.digest, h)
-
-function monomial_lt(a::Mono, b::Mono)
-    for ((atom_a, exp_a), (atom_b, exp_b)) in zip(a.fs, b.fs)
-        atom_a.key == atom_b.key || return isless(atom_a.key, atom_b.key)
-        exp_a == exp_b || return exp_a < exp_b
-    end
-    return length(a.fs) < length(b.fs)
-end
-
-ordered_terms(terms::Dict{Mono, T}) where {T} =
-    length(terms) <= 1 ? terms : sort!(collect(terms); lt = monomial_lt, by = first)
+# Slot order determines the accumulation order of numerical sums.
+Base.hash(a::Mono, h::UInt) = iszero(h) ? a.digest : hash(a.key, h)
 
 struct Sum
     t::Dict{Mono, Q}
@@ -80,8 +73,14 @@ oneS() = ONE_SUM
 monoS(m::Mono, c::Q) = Sum(Dict{Mono, Q}(m => c))
 atomS(a::Atom) = monoS(Mono(Pair{Atom, Q}[a => QONE]), QONE)
 
-monotext(m::Mono) = join(("$(a.key)^$(e)" for (a, e) in m.fs), "*")
-skey(s::Sum) = isempty(s.t) ? "0" : join(sort!(String["$(c)*$(monotext(m))" for (m, c) in s.t]), "+")
+function skey(s::Sum)
+    isempty(s.t) && return "0"
+    if length(s.t) == 1
+        m, c = first(s.t)
+        return "$(c)*$(m.key)"
+    end
+    return join(sort!(String["$(c)*$(m.key)" for (m, c) in s.t]), "+")
+end
 
 leafatom(obj) = Atom(:leaf, obj, Any[], "L:" * string(obj))
 funatom(h::Symbol, args::Vector{Sum}) =
@@ -102,7 +101,7 @@ function mulMono(a::Mono, b::Mono)
         bt, f = b.fs[j]
         if at == bt
             q = e + f
-            iszero(q) || push!(fs, at => q)
+            iszero(q) || push!(fs, bt => q)
             i += 1
             j += 1
         elseif at.key < bt.key
@@ -124,19 +123,13 @@ end
 powMono(m::Mono, q::Q) = isone(q) || isempty(m.fs) ? m : Mono(Pair{Atom, Q}[a => e * q for (a, e) in m.fs])
 
 function addS(a::Sum, b::Sum)
-    iszero(a) && return b
-    iszero(b) && return a
     return Sum(add_terms!(copy(a.t), b))
 end
 
-function add_terms!(d::Dict{Mono, Q}, s::Sum, subtract::Bool = false)
+function add_terms!(d::Dict{Mono, Q}, s::Sum)
     for (m, c) in s.t
         old = get(d, m, nothing)
-        v = if old === nothing
-            subtract ? -c : c
-        else
-            subtract ? old - c : old + c
-        end
+        v = old === nothing ? c : old + c
         iszero(v) ? delete!(d, m) : (d[m] = v)
     end
     return d
@@ -144,16 +137,11 @@ end
 
 function scaleS(a::Sum, c::Q)
     iszero(c) && return zeroS()
-    (isone(c) || iszero(a)) && return a
     return Sum(Dict{Mono, Q}(m => c * v for (m, v) in a.t))
 end
-negS(a::Sum) = iszero(a) ? a : Sum(Dict{Mono, Q}(m => -v for (m, v) in a.t))
+negS(a::Sum) = Sum(Dict{Mono, Q}(m => -v for (m, v) in a.t))
 
-function subS(a::Sum, b::Sum)
-    iszero(b) && return a
-    iszero(a) && return negS(b)
-    return Sum(add_terms!(copy(a.t), b, true))
-end
+subS(a::Sum, b::Sum) = addS(a, negS(b))
 # Normalises the base atoms of a monomial; returns the coefficient and the monomial.
 # * A rational base has an exponent in (0, 1): 2^(-1/2) = 2^(1/2) / 2.
 # * A factor M^k, k an integer, next to the base (-M)^r (from a fractional power of -M,
@@ -344,7 +332,6 @@ function rootreduce(c::Q, q::Q)
 end
 
 function powS(s::Sum, q::Q)
-    isone(q) && return s
     iszero(q) && return oneS()
     if isempty(s.t)
         q > 0 && return zeroS()

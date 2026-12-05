@@ -19,11 +19,6 @@ Gruntz.leaf_number(t::BasicSymbolic) = isconstant(t) ? Gruntz.from_number(unwrap
 Gruntz.complex_leaf(t::BasicSymbolic) = isconstant(t) ? Gruntz.complex_leaf(unwrap_const(t)) : nothing
 Gruntz.surely_free(t::BasicSymbolic) = issym(t)
 
-function Gruntz.leaf_big(t::BasicSymbolic)
-    issym(t) && throw(Gruntz.FreeSymbol(t))
-    return invoke(Gruntz.leaf_big, Tuple{Any}, t)
-end
-
 function _supported_operation(op)
     op isa Function || return false
     name = nameof(op)

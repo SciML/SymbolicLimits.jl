@@ -30,26 +30,28 @@
 struct Ex
     q::Q
     r::Sum                          # zeroS() for a rational exponent
-    function Ex(q::Q, r::Sum = zeroS())
-        rc = ratconst(r)
-        rc !== nothing && return new(iszero(rc) ? q : q + rc, zeroS())
-        # the rational part of r is moved to q, so that equal exponents compare equal:
-        # w^(2 - L) and w^1 w^(1 - L), L = log(3)/log(2), from 2^x (2/3)^x and (4/3)^x
-        for (m, c) in r.t
-            if isempty(m.fs)
-                q += c
-                r = subS(r, constS(c))
-                break
-            end
-        end
-        return new(q, r)
-    end
+    rkey::String
 end
+Ex(q::Q) = Ex(q, zeroS(), "0")
 Ex(q::Integer) = Ex(Q(q))
-israt(a::Ex) = iszero(a.r)
+function Ex(q::Q, r::Sum)
+    rc = ratconst(r)
+    rc !== nothing && return Ex(q + rc)
+    # the rational part of r is moved to q, so that equal exponents compare equal:
+    # w^(2 - L) and w^1 w^(1 - L), L = log(3)/log(2), from 2^x (2/3)^x and (4/3)^x
+    for (m, c) in r.t
+        if isempty(m.fs)
+            q += c
+            r = subS(r, constS(c))
+            break
+        end
+    end
+    return Ex(q, r, skey(r))
+end
+israt(a::Ex) = a.rkey == "0"
 value(a::Ex) = israt(a) ? BigFloat(numerator(a.q)) / BigFloat(denominator(a.q)) : numval(toS(a))
 Base.:(==)(a::Ex, b::Ex) = a.q == b.q && a.r == b.r
-Base.hash(a::Ex, h::UInt) = hash(a.q, hash(a.r, h))
+Base.hash(a::Ex, h::UInt) = hash(a.q, hash(a.rkey, h))
 Base.:+(a::Ex, b::Ex) = israt(a) && israt(b) ? Ex(a.q + b.q) : Ex(a.q + b.q, addS(a.r, b.r))
 Base.:-(a::Ex) = israt(a) ? Ex(-a.q) : Ex(-a.q, negS(a.r))
 Base.:-(a::Ex, b::Ex) = a + (-b)
@@ -945,7 +947,7 @@ function numzero(s::Sum, x::Atom)
         k = Mono(filter(p -> hasleaf(p.first, x.key), m.fs))
         groups[k] = addS(get(groups, k, zeroS()), monoS(Mono(filter(p -> !hasleaf(p.first, x.key), m.fs)), c))
     end
-    zs = [zerostate(g) for (_, g) in ordered_terms(groups)]
+    zs = [zerostate(g) for g in values(groups)]
     any(z -> z === false, zs) && return false
     i = findfirst(z -> z isa NeedSign, zs)
     i === nothing || throw(zs[i])
@@ -988,7 +990,7 @@ function drop_zero_groups(f::Sum, w::Atom, x::Atom)
     length(groups) == length(f.t) && return f      # nothing to combine
     out = zeroS()
     changed = false
-    for (k, g) in ordered_terms(groups)
+    for (k, g) in groups
         if length(g.t) > 1 && zerostate(g) === true
             changed = true
             continue
