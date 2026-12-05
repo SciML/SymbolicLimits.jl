@@ -30,15 +30,15 @@ Compute the symbolic limit of `expr` as `var` approaches `h` with Gruntz's algor
 A tuple `(value, assumptions)`, where `value` is the computed limit and `assumptions` is a
 `Set` of symbolic conditions on the free parameters of `expr` and `h`. The returned result
 is correct if the assumptions all hold. For example, the limit of `sin(a*x)/sin(b*x)` at
-zero is `a/b` under the assumption `b != 0`. Limits without free parameters, and limits
-whose value does not depend on the parameters, have an empty assumption set.
+zero is `a/b` under the assumption `b != 0`. Assumptions can also restrict the real domain
+of the input, even when the limit value is constant.
 
 # Throws
 
 Throws `ArgumentError` when no limit exists, when `side` is not `:left`, `:right`, or `:both`,
 or when a direction is incompatible with an infinite limit point. A two-sided finite limit
 throws `ArgumentError` when its one-sided values differ. Throws `DomainError` when a real
-logarithm has an eventually negative argument or a real non-integer power has an eventually
+logarithm has an eventually nonpositive argument or a real non-integer power has an eventually
 negative base on a requested approach. Throws `ErrorException` when the expression uses an
 unsupported operation or when the limit cannot be computed, for example when the parameter
 cases cannot be combined into a single generic result.
