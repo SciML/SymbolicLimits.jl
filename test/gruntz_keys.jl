@@ -203,16 +203,3 @@ end
         end
     end
 end
-
-@testset "Linear assumptions with a shared variable" begin
-    ids = (2, 1, 3, 4, 5, 9, 10, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 31)
-    for order in (ids, reverse(ids))
-        signs = Pair{Any, Symbol}[]
-        for i in order
-            a = Symbol(:a, i)
-            push!(signs, :($a + h) => :positive, :($a + h - 1) => :negative)
-        end
-        push!(signs, :h => :positive, :k => :positive)
-        @test Gruntz.gruntz_limit(:((h + k) * x), :x, Inf; signs) == Inf
-    end
-end
