@@ -47,6 +47,9 @@ function _check_supported(t::BasicSymbolic, forbidden = nothing)
     return nothing
 end
 
+_contains(t, var) = t isa BasicSymbolic &&
+    (issym(t) ? isequal(t, var) : iscall(t) && any(arg -> _contains(arg, var), arguments(t)))
+
 _has_parameter(t, var) = t isa BasicSymbolic &&
     (issym(t) ? !isequal(t, var) : iscall(t) && any(arg -> _has_parameter(arg, var), arguments(t)))
 
@@ -68,8 +71,9 @@ function _gruntz_limit(expr, var, h, side)
         side ∈ (allowed, _AUTO) || throw(ArgumentError("Cannot take limit on the $side side of $point"))
     end
     _check_supported(var)
-    _check_supported(expr)
     infinite || _check_supported(point, var)
+    _contains(expr, var) || return unwrap_const(expr), Set{Any}()
+    _check_supported(expr)
     dir = side === :left ? :- : side === :right ? :+ : :both
     symbols = Dict{BasicSymbolic, Int}()
     return with(_GRUNTZ_SYMBOLS => symbols) do

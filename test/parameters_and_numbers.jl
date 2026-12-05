@@ -30,6 +30,11 @@ conditions(assumptions) = sort!(string.(collect(assumptions)))
         @test conditions(assumptions) == ["a != 0"]
     end
     @test_throws r"depends on the parameters" limit(exp(a * x) / exp(x), x, Inf)
+
+    independent = exp(log((a + b)^3))
+    @test isequal(limit(independent, x, Inf), (independent, Set{Any}()))
+    @test isequal(limit(sqrt(a - b), x, 0, :left), (sqrt(a - b), Set{Any}()))
+    @test limit(x^2 / x^2, x, 0)[1] === 1
 end
 
 @testset "Exact, BigFloat and Float32 numbers" begin
