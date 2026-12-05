@@ -28,31 +28,49 @@ struct Atom
     head::Any
     args::Vector{Any}     # Vector of Sum
     key::String
-end
-Base.:(==)(a::Atom, b::Atom) = a.key == b.key
-Base.hash(a::Atom, h::UInt) = hash(a.key, h)
+    digest::UInt
 
+    Atom(kind, head, args, key) = new(kind, head, args, key, hash(key))
+end
+Base.:(==)(a::Atom, b::Atom) = a === b || (a.digest == b.digest && a.key == b.key)
+Base.hash(a::Atom, h::UInt) = hash(a.digest, h)
+
+# Factor vectors and term dictionaries are read-only once wrapped.
 struct Mono
     fs::Vector{Pair{Atom, Q}}   # sorted by atom key, exponents nonzero
-    key::String
+    digest::UInt
+    function Mono(fs::Vector{Pair{Atom, Q}})
+        h = hash(length(fs))
+        for (a, e) in fs
+            h = hash(e, hash(a, h))
+        end
+        return new(fs, h)
+    end
 end
-Mono(fs::Vector{Pair{Atom, Q}}) = Mono(fs, join(("$(a.key)^$(e)" for (a, e) in fs), "*"))
-Base.:(==)(a::Mono, b::Mono) = a.key == b.key
-Base.hash(a::Mono, h::UInt) = hash(a.key, h)
+Base.isequal(a::Mono, b::Mono) = a === b || (a.digest == b.digest && a.fs == b.fs)
+Base.:(==)(a::Mono, b::Mono) = isequal(a, b)
+Base.hash(a::Mono, h::UInt) = hash(a.digest, h)
 
 struct Sum
     t::Dict{Mono, Q}
 end
 Base.iszero(s::Sum) = isempty(s.t)
+Base.isequal(a::Sum, b::Sum) = isequal(a.t, b.t)
+Base.:(==)(a::Sum, b::Sum) = isequal(a, b)
+Base.hash(s::Sum, h::UInt) = hash(s.t, h)
 
+const QZERO, QONE = Q(0), Q(1)
 const ONEMONO = Mono(Pair{Atom, Q}[])
-zeroS() = Sum(Dict{Mono, Q}())
-constS(c) = iszero(c) ? zeroS() : Sum(Dict{Mono, Q}(ONEMONO => Q(c)))
-oneS() = constS(1)
+const ZERO_SUM = Sum(Dict{Mono, Q}())
+const ONE_SUM = Sum(Dict{Mono, Q}(ONEMONO => QONE))
+zeroS() = ZERO_SUM
+constS(c) = iszero(c) ? zeroS() : isone(c) ? oneS() : monoS(ONEMONO, Q(c))
+oneS() = ONE_SUM
 monoS(m::Mono, c::Q) = Sum(Dict{Mono, Q}(m => c))
-atomS(a::Atom) = monoS(Mono(Pair{Atom, Q}[a => Q(1)]), Q(1))
+atomS(a::Atom) = monoS(Mono(Pair{Atom, Q}[a => QONE]), QONE)
 
-skey(s::Sum) = isempty(s.t) ? "0" : join(sort!(String["$(c)*$(m.key)" for (m, c) in s.t]), "+")
+monotext(m::Mono) = join(("$(a.key)^$(e)" for (a, e) in m.fs), "*")
+skey(s::Sum) = isempty(s.t) ? "0" : join(sort!(String["$(c)*$(monotext(m))" for (m, c) in s.t]), "+")
 
 leafatom(obj) = Atom(:leaf, obj, Any[], "L:" * string(obj))
 funatom(h::Symbol, args::Vector{Sum}) =
@@ -64,26 +82,67 @@ const WLEAF = leafatom(:__gruntz_w__)
 mono(d::Dict{Atom, Q}) = Mono(sort!(collect(d); by = p -> p.first.key))
 
 function mulMono(a::Mono, b::Mono)
-    d = Dict{Atom, Q}(a.fs)
-    for (at, e) in b.fs
-        v = get(d, at, zero(Q)) + e
-        iszero(v) ? delete!(d, at) : (d[at] = v)
+    isempty(a.fs) && return b
+    isempty(b.fs) && return a
+    fs = Pair{Atom, Q}[]
+    i = j = 1
+    while i <= length(a.fs) && j <= length(b.fs)
+        at, e = a.fs[i]
+        bt, f = b.fs[j]
+        if at == bt
+            q = e + f
+            iszero(q) || push!(fs, at => q)
+            i += 1
+            j += 1
+        elseif at.key < bt.key
+            push!(fs, a.fs[i])
+            i += 1
+        else
+            push!(fs, b.fs[j])
+            j += 1
+        end
     end
-    return mono(d)
+    for k in i:length(a.fs)
+        push!(fs, a.fs[k])
+    end
+    for k in j:length(b.fs)
+        push!(fs, b.fs[k])
+    end
+    return Mono(fs)
 end
-powMono(m::Mono, q::Q) = Mono(Pair{Atom, Q}[a => e * q for (a, e) in m.fs])
+powMono(m::Mono, q::Q) = isone(q) || isempty(m.fs) ? m : Mono(Pair{Atom, Q}[a => e * q for (a, e) in m.fs])
 
 function addS(a::Sum, b::Sum)
-    d = copy(a.t)
-    for (m, c) in b.t
-        v = get(d, m, zero(Q)) + c
+    iszero(a) && return b
+    iszero(b) && return a
+    return Sum(add_terms!(copy(a.t), b))
+end
+
+function add_terms!(d::Dict{Mono, Q}, s::Sum, subtract::Bool = false)
+    for (m, c) in s.t
+        old = get(d, m, nothing)
+        v = if old === nothing
+            subtract ? -c : c
+        else
+            subtract ? old - c : old + c
+        end
         iszero(v) ? delete!(d, m) : (d[m] = v)
     end
-    return Sum(d)
+    return d
 end
-scaleS(a::Sum, c::Q) = iszero(c) ? zeroS() : Sum(Dict{Mono, Q}(m => c * v for (m, v) in a.t))
-negS(a::Sum) = scaleS(a, Q(-1))
-subS(a::Sum, b::Sum) = addS(a, negS(b))
+
+function scaleS(a::Sum, c::Q)
+    iszero(c) && return zeroS()
+    (isone(c) || iszero(a)) && return a
+    return Sum(Dict{Mono, Q}(m => c * v for (m, v) in a.t))
+end
+negS(a::Sum) = iszero(a) ? a : Sum(Dict{Mono, Q}(m => -v for (m, v) in a.t))
+
+function subS(a::Sum, b::Sum)
+    iszero(b) && return a
+    iszero(a) && return negS(b)
+    return Sum(add_terms!(copy(a.t), b, true))
+end
 # Normalises the base atoms of a monomial; returns the coefficient and the monomial.
 # * A rational base has an exponent in (0, 1): 2^(-1/2) = 2^(1/2) / 2.
 # * A factor M^k, k an integer, next to the base (-M)^r (from a fractional power of -M,
@@ -91,7 +150,7 @@ subS(a::Sum, b::Sum) = addS(a, negS(b))
 # Otherwise 1/sqrt(2) - sqrt(2)/2 or a/sqrt(-a) + sqrt(-a), which are 0, are not
 # recognised as zero.
 function normbases(m::Mono)
-    any(p -> p.first.kind === :base, m.fs) || return Q(1), m
+    any(p -> p.first.kind === :base, m.fs) || return QONE, m
     d, k0 = Dict{Atom, Q}(m.fs), Q(1)
     for (b, r) in m.fs
         b.kind === :base || continue
@@ -120,25 +179,40 @@ function normbases(m::Mono)
 end
 
 function mulS(a::Sum, b::Sum)
+    (iszero(a) || iszero(b)) && return zeroS()
     d = Dict{Mono, Q}()
     for (m1, c1) in a.t, (m2, c2) in b.t
         k, m = normbases(mulMono(m1, m2))
-        v = get(d, m, zero(Q)) + k * c1 * c2
+        c = mulcoeff(k, mulcoeff(c1, c2))
+        old = get(d, m, nothing)
+        v = old === nothing ? c : old + c
         iszero(v) ? delete!(d, m) : (d[m] = v)
     end
     return Sum(d)
 end
 
+mulcoeff(a::Q, b::Q) = isone(a) ? b : isone(b) ? a : a * b
+
 function ratconst(s::Sum)
-    isempty(s.t) && return Q(0)
+    isempty(s.t) && return QZERO
     length(s.t) == 1 || return nothing
     m, c = first(s.t)
     return isempty(m.fs) ? c : nothing
 end
 
-hasleaf(a::Atom, k::String) =
-    a.kind === :leaf ? a.key == k : any(u -> hasleaf(u::Sum, k), a.args)
-hasleaf(s::Sum, k::String) = any(m -> any(p -> hasleaf(p.first, k), m.fs), keys(s.t))
+function hasleaf(a::Atom, k::String)
+    a.kind === :leaf && return a.key == k
+    for u in a.args
+        hasleaf(u::Sum, k) && return true
+    end
+    return false
+end
+function hasleaf(s::Sum, k::String)
+    for m in keys(s.t), (a, _) in m.fs
+        hasleaf(a, k) && return true
+    end
+    return false
+end
 hasatom(a::Atom, k::String) = a.key == k || any(u -> hasatom(u::Sum, k), a.args)
 hasatom(s::Sum, k::String) = any(m -> any(p -> hasatom(p.first, k), m.fs), keys(s.t))
 
@@ -259,6 +333,7 @@ function rootreduce(c::Q, q::Q)
 end
 
 function powS(s::Sum, q::Q)
+    isone(q) && return s
     iszero(q) && return oneS()
     if isempty(s.t)
         q > 0 && return zeroS()

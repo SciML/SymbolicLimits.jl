@@ -45,7 +45,7 @@ function mkexp(u::Sum)
         end
     end
     if !isempty(rest)
-        c = first(sort!(collect(rest); by = p -> p.first.key)).second
+        c = first(sort!(collect(rest); by = p -> monotext(p.first))).second
         u0 = Sum(Dict{Mono, Q}(m => v / c for (m, v) in rest))
         a = funatom(:exp, Sum[u0])
         res = mulS(res, monoS(Mono(Pair{Atom, Q}[a => c]), Q(1)))
@@ -163,7 +163,7 @@ function trigatom(h::Symbol, s::Sum)
     q = get(s.t, PI_MONO, zero(Q))
     u = Sum(Dict{Mono, Q}(m => c for (m, c) in s.t if m != PI_MONO))
     sg = 1
-    if !isempty(u.t) && first(sort!(collect(u.t); by = p -> p.first.key)).second < 0
+    if !isempty(u.t) && first(sort!(collect(u.t); by = p -> monotext(p.first))).second < 0
         u, q = negS(u), -q                       # sin(-t) = -sin(t), cos(-t) = cos(t)
         h === :sin && (sg = -sg)
     end
@@ -196,7 +196,7 @@ function sincos_atan(s::Sum)
             (a.kind === :base && e == -half) || continue
             v = mulS(s, powS(atomS(a), half))
             B = a.args[1]::Sum
-            skey(B) == skey(subS(oneS(), mulS(v, v))) && return v, powS(B, half)
+            B == subS(oneS(), mulS(v, v)) && return v, powS(B, half)
         end
     end
     # s² = r rational: s √(1/(1 + r)), √(1/(1 + r)), the radical of a rational taken
@@ -448,7 +448,7 @@ function mklambertw(s::Sum)
     isempty(s.t) && return zeroS()
     if length(s.t) == 1
         r = first(s.t).second
-        skey(s) == skey(scaleS(mkexp(constS(r)), r)) && return constS(r)
+        s == scaleS(mkexp(constS(r)), r) && return constS(r)
     end
     return atomS(funatom(:lambertw, Sum[s]))
 end
@@ -464,7 +464,7 @@ function mkabs(s::Sum)
         m, c = first(s.t)
         return scaleS(atomS(funatom(:abs, Sum[monoS(m, Q(1))])), abs(c))
     end
-    c1 = first(sort!(collect(s.t); by = p -> p.first.key)).second
+    c1 = first(sort!(collect(s.t); by = p -> monotext(p.first))).second
     return atomS(funatom(:abs, Sum[c1 < 0 ? negS(s) : s]))
 end
 
@@ -499,7 +499,7 @@ function mksign(s::Sum)
         m, c = first(s.t)
         return scaleS(atomS(funatom(:sign, Sum[monoS(m, Q(1))])), Q(sign(c)))
     end
-    c1 = first(sort!(collect(s.t); by = p -> p.first.key)).second
+    c1 = first(sort!(collect(s.t); by = p -> monotext(p.first))).second
     return c1 < 0 ? negS(atomS(funatom(:sign, Sum[negS(s)]))) : atomS(funatom(:sign, Sum[s]))
 end
 
@@ -658,11 +658,11 @@ function cancel_one_base(s::Sum, b::Atom, S::Sum)
             rest = addS(rest, monoS(m, c))
         end
     end
-    σ0, c0 = first(sort!(collect(S.t); by = p -> p.first.key))
+    σ0, c0 = first(sort!(collect(S.t); by = p -> monotext(p.first)))
     changed = false
     for (k, v) in groups
         cv = get(v.t, σ0, nothing)
-        if cv !== nothing && skey(v) == skey(scaleS(S, cv / c0))
+        if cv !== nothing && v == scaleS(S, cv / c0)
             rest = addS(rest, monoS(k, cv / c0))
             changed = true
         else
@@ -673,7 +673,8 @@ function cancel_one_base(s::Sum, b::Atom, S::Sum)
 end
 
 function subs_atoms(s::Sum, f)::Sum
-    res = zeroS()
+    iszero(s) && return s
+    res = Dict{Mono, Q}()
     for (m, c) in s.t
         term = constS(c)
         for (a, e) in m.fs
@@ -681,9 +682,9 @@ function subs_atoms(s::Sum, f)::Sum
             r === nothing && (r = rebuild(a, f))
             term = mulS(term, powS(r, e))
         end
-        res = addS(res, term)
+        add_terms!(res, term)
     end
-    return res
+    return Sum(res)
 end
 function rebuild(a::Atom, f)
     a.kind === :leaf && return atomS(a)

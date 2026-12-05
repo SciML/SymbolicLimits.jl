@@ -45,11 +45,12 @@ struct Context
     subst::Dict{String, Sum}       # parameter key => value
     cases::Bool                   # splitting into cases (`gruntz_cases`)
     x::Atom                       # the limit variable
-    sign_cache::Union{Nothing, Dict{Tuple{String, Bool}, Vector{Int}}}   # possible signs
-    limit_cache::Union{Nothing, Dict{Tuple{String, String}, Any}}        # `limitinf` results
+    sign_cache::Union{Nothing, Dict{Tuple{Sum, Bool}, Vector{Int}}}   # possible signs
+    numeric_cache::Union{Nothing, NumericCache}
+    limit_cache::Union{Nothing, Dict{Tuple{Sum, String}, Union{Sum, Infinity}}}        # `limitinf` results
 end
 # outside `with_context` (converting `signs`): no conditions, and no cache to share
-const CONTEXT = ScopedValue(Context(Cond[], Dict{String, Sum}(), false, WLEAF, nothing, nothing))
+const CONTEXT = ScopedValue(Context(Cond[], Dict{String, Sum}(), false, WLEAF, nothing, nothing, nothing))
 
 # The sign of the constant `c` is needed; `possible` are the signs the context
 # allows. For a zero test (`zerotest`) only whether c is zero matters.
@@ -63,7 +64,7 @@ flip(rel::Symbol) = rel === :> ? :< : rel === :< ? :> : rel === :>= ? :<= : rel 
 
 # c scaled so that its first non-constant monomial has coefficient 1
 function normcond(c::Sum, rel::Symbol)
-    ms = sort!([m for m in keys(c.t) if !isempty(m.fs)]; by = m -> m.key)
+    ms = sort!([m for m in keys(c.t) if !isempty(m.fs)]; by = monotext)
     isempty(ms) && return Cond(c, rel)
     k = c.t[ms[1]]
     return Cond(scaleS(c, inv(k)), k < 0 ? flip(rel) : rel)
@@ -74,8 +75,8 @@ isparam(a::Atom, x::Atom = CONTEXT[].x) =
 
 # c as a linear form in its parameter monomials, their numeric factors evaluated:
 # (monomial key => coefficient, constant). `vars` collects the monomials.
-function linform(c::Sum, vars::Dict{String, Mono})
-    d = Dict{String, BigFloat}()
+function linform(c::Sum, vars::Set{Mono})
+    d = Dict{Mono, BigFloat}()
     k0 = BigFloat(0)
     for (m, q) in c.t
         v = bigq(q)
@@ -88,24 +89,25 @@ function linform(c::Sum, vars::Dict{String, Mono})
             k0 += v
         else
             pm = Mono(fs)
-            vars[pm.key] = pm
-            d[pm.key] = get(d, pm.key, BigFloat(0)) + v
+            push!(vars, pm)
+            old = get(d, pm, nothing)
+            d[pm] = old === nothing ? v : old + v
         end
     end
     return d, k0
 end
 
 
-ineqs(cd::Cond, vars::Dict{String, Mono}) = cond_ineqs(cd.c, cd.rel, vars)
+ineqs(cd::Cond, vars::Set{Mono}) = cond_ineqs(cd.c, cd.rel, vars)
 # c rel 0, and a condition on a log of a parameter also as one on the parameter (see
 # `delog`): log(b) - log(a) >= 0 also as b - a >= 0
-function cond_ineqs(c::Sum, rel::Symbol, vars::Dict{String, Mono})
+function cond_ineqs(c::Sum, rel::Symbol, vars::Set{Mono})
     out = ineqs(c, rel, vars)
     dl = delog(c)
     dl === nothing || append!(out, ineqs(dl[1], dl[2] < 0 ? flip(rel) : rel, vars))
     return out
 end
-function ineqs(c::Sum, rel::Symbol, vars::Dict{String, Mono})
+function ineqs(c::Sum, rel::Symbol, vars::Set{Mono})
     a, k = linform(c, vars)
     return rel === :> ? [Ineq(a, k, true)] :
         rel === :< ? [Ineq(negate(a), -k, true)] :
@@ -118,7 +120,7 @@ end
 # v = ±exp(-r/k), log being increasing: (p - v, σ), or nothing. log(b) - log(a) has the
 # sign of b - a, log(a) - 1 that of a - exp(1), 2log(a) - log(b) that of a - sqrt(b).
 function delog(c::Sum)
-    for (m, k) in sort!(collect(c.t); by = p -> p.first.key)
+    for (m, k) in sort!(collect(c.t); by = p -> monotext(p.first))
         (length(m.fs) == 1 && isone(m.fs[1].second)) || continue
         pw = param_of(m.fs[1].first)
         (pw === nothing || pw[2] === :id) && continue
@@ -176,17 +178,17 @@ function mono_sign(m::Mono)
 end
 
 # the signs of the monomials that are not a single parameter, from their factors
-function fact_ineqs(vars::Dict{String, Mono})
+function fact_ineqs(vars::Set{Mono})
     out = Ineq[]
-    for (key, m) in vars
+    for m in vars
         (length(m.fs) == 1 && isone(m.fs[1].second) && m.fs[1].first.kind === :leaf) && continue
         sg = mono_sign(m)
         if sg !== nothing
-            push!(out, Ineq(Dict{String, BigFloat}(key => BigFloat(sg)), BigFloat(0), true))
+            push!(out, Ineq(Dict{Mono, BigFloat}(m => BigFloat(sg)), BigFloat(0), true))
         else
             # factors of undecided sign with even exponents: σ m ≥ 0 (a², a² b for b > 0)
             sg = mono_sign(Mono(filter(p -> !(isone(denominator(p.second)) && iseven(numerator(p.second))), m.fs)))
-            sg === nothing || push!(out, Ineq(Dict{String, BigFloat}(key => BigFloat(sg)), BigFloat(0), false))
+            sg === nothing || push!(out, Ineq(Dict{Mono, BigFloat}(m => BigFloat(sg)), BigFloat(0), false))
         end
     end
     return out
@@ -209,7 +211,7 @@ function _satisfiable(clist::Vector{Tuple{Sum, Symbol}}, domain)
         c, rest = clist[i][1], deleteat!(copy(clist), i)
         return satisfiable(push!(copy(rest), (c, :<)); domain) || satisfiable(push!(rest, (c, :>)); domain)
     end
-    vars = Dict{String, Mono}()
+    vars = Set{Mono}()
     base = Ineq[]
     for cd in CONTEXT[].conds
         append!(base, ineqs(cd, vars))
@@ -273,7 +275,7 @@ function clear_factors(s::Sum)
 end
 
 known_nonzero(s::Sum) =
-    (k = skey(normcond(s, :!=).c); any(cd -> cd.rel === :!= && skey(cd.c) == k, CONTEXT[].conds))
+    (k = normcond(s, :!=).c; any(cd -> cd.rel === :!= && cd.c == k, CONTEXT[].conds))
 
 # The signs of the constant `s` that the context allows. With `facts`, the signs of
 # products and functions of parameters (a*b, 1/a, log(a)) are derived from their
@@ -281,7 +283,7 @@ known_nonzero(s::Sum) =
 function possible_signs(s::Sum; facts::Bool = true)
     cache = CONTEXT[].sign_cache
     cache === nothing && return _possible_signs(s, facts)
-    k = (skey(s), facts)
+    k = (s, facts)
     haskey(cache, k) && return copy(cache[k])
     # a re-entrant call for s, from the signs of its factors or atoms (see `atom_sign`),
     # finds every sign possible instead of recursing without end
@@ -297,13 +299,13 @@ function possible_signs(s::Sum; facts::Bool = true)
 end
 function _possible_signs(s::Sum, facts::Bool)
     s2 = ratsimp(s)            # a rational function in lowest terms (see `ratsimp`)
-    skey(s2) == skey(s) || return possible_signs(s2; facts = facts)
+    s2 == s || return possible_signs(s2; facts = facts)
     if facts
         s2, σ = clear_factors(s)
         σ == 1 || return sort!([-p for p in possible_signs(s2)])
         s = s2
     end
-    vars = Dict{String, Mono}()
+    vars = Set{Mono}()
     base = Ineq[]
     for cd in CONTEXT[].conds
         append!(base, ineqs(cd, vars))
@@ -692,6 +694,19 @@ function polydiv_exact(N::Sum, d::Sum)
 end
 
 function approximate_constant_sign(s::Sum)
+    cache = numeric_cache()
+    cache === nothing && return evaluate_constant_sign(s)
+    return get!(() -> evaluate_constant_sign(s), cache.signs, s)
+end
+
+function evaluate_constant_sign(s::Sum)
+    # Julia 1.12 scopes the do-block precision to the current task.
+    @static if VERSION >= v"1.12"
+        if precision(BigFloat) > 64 && rounding(BigFloat) === RoundNearest
+            sg = setprecision(() -> low_precision_log_sign(s), BigFloat, 64)
+            sg === nothing || return sg
+        end
+    end
     v = try
         numval(s)
     catch err
@@ -845,8 +860,8 @@ end
 with_context(g, ctx::Vector{Cond}, sub::Dict{String, Sum}, cases::Bool, x::Atom) =
     with(
     g, CONTEXT => Context(
-        ctx, sub, cases, x, Dict{Tuple{String, Bool}, Vector{Int}}(),
-        Dict{Tuple{String, String}, Any}()
+        ctx, sub, cases, x, Dict{Tuple{Sum, Bool}, Vector{Int}}(), NumericCache(),
+        Dict{Tuple{Sum, String}, Union{Sum, Infinity}}()
     )
 )
 
@@ -912,7 +927,7 @@ function solve_zero_cond(c::Sum)
         # parameters in denominators (nonzero there) and factors of known sign cleared:
         # 2C/M1 + 2C/M2 = 0 as M1 + M2 = 0
         c2 = clear_factors(clear_denoms(c))[1]
-        skey(c2) == skey(c) || return solve_zero_cond(c2)
+        c2 == c || return solve_zero_cond(c2)
         # p^n r = 0 with r nonzero in the context as p = 0: (M1 + M2) a² = 0, M1 + M2 > 0
         p = common_param(c)
         if p !== nothing
@@ -973,7 +988,7 @@ function solve_linear(c::Sum)
 end
 
 function solve_zero_simple(c::Sum)
-    for (m, k) in sort!(collect(c.t); by = p -> p.first.key)
+    for (m, k) in sort!(collect(c.t); by = p -> monotext(p.first))
         length(m.fs) == 1 || continue
         a, e = m.fs[1]
         pw = param_of(a)

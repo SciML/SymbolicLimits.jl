@@ -65,7 +65,7 @@ end
 # c rel 0, solved for a parameter it is linear in when there is one (a - b > 0 is
 # shown as a > b, log(a) - 1 < 0 as a < exp(1), log(-a) - 1 < 0 as a > -exp(1))
 function show_condition(bd::Builder, c::Sum, rel::Symbol)
-    for (m, k) in sort!(collect(c.t); by = p -> p.first.key)
+    for (m, k) in sort!(collect(c.t); by = p -> monotext(p.first))
         (length(m.fs) == 1 && isone(m.fs[1].second)) || continue
         pw = param_of(m.fs[1].first)
         pw === nothing && continue

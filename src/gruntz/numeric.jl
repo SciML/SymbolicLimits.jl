@@ -81,7 +81,49 @@ function airyaux(h::Symbol, ζ::Float64)
     return h === :airyr ? k * (ai * s + bi * c) : k * (bi * s - ai * c)
 end
 
+struct NumericCache
+    precision::Int
+    rounding::RoundingMode
+    atoms::Dict{Atom, BigFloat}
+    signs::Dict{Sum, Union{Int, Nothing}}
+end
+NumericCache() = NumericCache(precision(BigFloat), rounding(BigFloat), Dict{Atom, BigFloat}(), Dict{Sum, Union{Int, Nothing}}())
+
+function numeric_cache()
+    cache = CONTEXT[].numeric_cache
+    cache === nothing && return nothing
+    return cache.precision == precision(BigFloat) && cache.rounding === rounding(BigFloat) ? cache : nothing
+end
+
+# For short products of logs of exactly representable integers, the rounding error
+# at 64 bits is bounded conservatively by 2^-48 times the sum of the term magnitudes.
+function low_precision_log_sign(s::Sum)
+    length(s.t) <= 32 || return nothing
+    total, magnitude = BigFloat(0), BigFloat(0)
+    for (m, c) in s.t
+        length(m.fs) <= 8 || return nothing
+        v = bigq(c)
+        for (a, e) in m.fs
+            a.kind === :fun && a.head === :log || return nothing
+            q = ratconst(a.args[1]::Sum)
+            q !== nothing && isinteger(q) && 2 <= q <= 2^30 || return nothing
+            isinteger(e) && -8 <= e <= 8 || return nothing
+            v *= log(BigFloat(numerator(q)))^Int(e)
+        end
+        total += v
+        magnitude += abs(v)
+    end
+    abs(total) > ldexp(max(magnitude, one(magnitude)), -48) || return nothing
+    return total > 0 ? 1 : -1
+end
+
 function numval(a::Atom)
+    cache = numeric_cache()
+    cache === nothing && return evaluate_atom(a)
+    return get!(() -> evaluate_atom(a), cache.atoms, a)
+end
+
+function evaluate_atom(a::Atom)
     if a.kind === :leaf
         return leaf_big(a.head)
     elseif a.kind === :base
@@ -135,15 +177,16 @@ end
 function numval(s::Sum)
     acc = BigFloat(0)
     for (m, c) in s.t
-        v = BigFloat(numerator(c)) / BigFloat(denominator(c))
+        v = bigq(c)
         for (a, e) in m.fs
-            v *= numval(a)^(BigFloat(numerator(e)) / BigFloat(denominator(e)))
+            u = numval(a)
+            v *= isone(e) ? u : u^bigq(e)
         end
         acc += v
     end
     return acc
 end
-bigq(q::Q) = BigFloat(numerator(q)) / BigFloat(denominator(q))
+bigq(q::Q) = isinteger(q) ? BigFloat(numerator(q)) : BigFloat(numerator(q)) / BigFloat(denominator(q))
 
 # Does the atom contain a leaf that is certainly a free symbol? Decided without
 # exceptions for callable leaves (a `throw` costs ~40 μs, for its backtrace, and atoms

@@ -288,7 +288,7 @@ function bounded_limit(e::Sum, x::Atom)
     end
     for k in (2, 4)
         e2 = expand_dominated(e, x, k)
-        skey(e2) == skey(e) && break
+        e2 == e && break
         try
             return _bounded_limit(e2, x)
         catch err

@@ -217,7 +217,7 @@ end
 
 function to_term(b, s::Sum)
     isempty(s.t) && return b.lift(0)
-    ts = Any[mono_term(b, m, c) for (m, c) in sort!(collect(s.t); by = p -> p.first.key)]
+    ts = Any[mono_term(b, m, c) for (m, c) in sort!(collect(s.t); by = p -> monotext(p.first))]
     return length(ts) == 1 ? ts[1] : mk(b, :+, ts)
 end
 

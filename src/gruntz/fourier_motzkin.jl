@@ -25,11 +25,11 @@
 # ---------------------------------------------------------------------------
 # sum(a[v] * v) + k > 0 (strict) or >= 0
 struct Ineq
-    a::Dict{String, BigFloat}
+    a::Dict{Mono, BigFloat}
     k::BigFloat
     strict::Bool
 end
-negate(a::Dict{String, BigFloat}) = Dict{String, BigFloat}(v => -t for (v, t) in a)
+negate(a::Dict{Mono, BigFloat}) = Dict{Mono, BigFloat}(v => -t for (v, t) in a)
 
 const FM_TOL = 1.0e-40          # a Float64: a BigFloat constant is unsafe in precompiled code
 
@@ -48,7 +48,7 @@ function feasible(cs::Vector{Ineq})
         end
         for p in pos, n in neg
             tp, tn = p.a[v], -n.a[v]
-            a = Dict{String, BigFloat}()
+            a = Dict{Mono, BigFloat}()
             for (u, t) in p.a
                 u == v || (a[u] = get(a, u, BigFloat(0)) + t / tp)
             end
