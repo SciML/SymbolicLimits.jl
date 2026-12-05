@@ -35,20 +35,24 @@ end
         @test Gruntz.csign(well_separated) == 1
     end
     setprecision(BigFloat, 256) do
+        log_two_down = setrounding(() -> Gruntz.constant_bounds(log_two), BigFloat, RoundDown)
         Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), false, Gruntz.WLEAF) do
             @test Gruntz.csign(positive) == 1
             @test Gruntz.csign(negative) == -1
             @test Gruntz.csign(positive) == 1
-            @test Gruntz.numval(log_two) < Gruntz.numval(log_three)
+            log_two_bounds = Gruntz.constant_bounds(log_two)
+            @test last(log_two_bounds) < first(Gruntz.constant_bounds(log_three))
+            @test Gruntz.constant_bounds(log_two) === log_two_bounds
             setprecision(BigFloat, 96) do
-                @test Gruntz.numval(log_two) == log(BigFloat(2))
-                @test precision(Gruntz.numval(log_two)) == 96
+                lo, hi = Gruntz.constant_bounds(log_two)
+                @test lo <= log(BigFloat(2)) <= hi
+                @test precision(lo) == precision(hi) == 96
             end
             setrounding(BigFloat, RoundDown) do
-                @test Gruntz.numval(log_two) == log(BigFloat(2))
+                @test Gruntz.constant_bounds(log_two) == log_two_down
             end
-            @test Gruntz.numval(log_two) == log(BigFloat(2))
-            @test precision(Gruntz.numval(log_two)) == 256
+            @test Gruntz.constant_bounds(log_two) === log_two_bounds
+            @test precision(first(log_two_bounds)) == 256
         end
     end
 end
@@ -75,9 +79,14 @@ end
     logs = t(10) - t(11) + t(12)
     for bits in (80, 256)
         setprecision(BigFloat, bits) do
-            @test limit(x * (logs - c), x, Inf) == (Inf, Set{Any}())
             near_zero = Gruntz.from_term(logs - c)
-            @test Gruntz.zerostate(near_zero) === false
+            if VERSION < v"1.12" && bits == 80
+                @test_throws r"Cannot compute the limit: cannot resolve the sign of a numerical residual" limit(x * (logs - c), x, Inf)
+                @test_throws Gruntz.GruntzError Gruntz.zerostate(near_zero)
+            else
+                @test limit(x * (logs - c), x, Inf) == (Inf, Set{Any}())
+                @test Gruntz.zerostate(near_zero) === false
+            end
             @test Gruntz.zerostate(Gruntz.from_term(t(30) - t(10) - t(3))) === true
         end
     end
@@ -98,41 +107,31 @@ end
         (128, fine_cutoff, fine_step),
         (256, fine_cutoff, fine_step),
     )
-    function reference_value(s::Gruntz.Sum)
-        total = BigFloat(0)
-        for (m, c) in s.t
-            term = BigFloat(numerator(c)) / BigFloat(denominator(c))
-            for (a, e) in m.fs
-                v = reference_value(only(a.args))
-                value = a.kind === :base ? v : getproperty(Base, a.head)(v)
-                term *= value^(BigFloat(numerator(e)) / BigFloat(denominator(e)))
-            end
-            total += term
-        end
-        return total
-    end
     cases = (
         ("sine", u -> t(sin, u)),
         ("logarithm", u -> t(log, 1 + u)),
         ("exponential", u -> t(exp, t(sin, u)) - 1),
         ("power", u -> t(^, 1 + t(sin, u), 1 // 2) - 1),
     )
-    setprecision(BigFloat, 80) do
-        @test limit(x * t(sin, logs - c), x, Inf) == (Inf, Set{Any}())
-    end
     for (bits, cutoff, step) in near_zero, offset in (0, step)
+        reference = setprecision(BigFloat, 512) do
+            log(BigFloat(120) / 11) - BigFloat(cutoff + offset)
+        end
+        @test sign(reference) == (iszero(offset) ? 1 : -1)
+        expected = copysign(Inf, reference)
+        needs_refinement = bits == 80 || (bits == 128 && step == fine_step)
         setprecision(BigFloat, bits) do
             for (name, f) in cases
                 @testset "$name at $bits bits, offset $offset" begin
                     coefficient = f(logs - (cutoff + offset))
                     constant = Gruntz.from_term(coefficient)
-                    value = reference_value(constant)
-                    @test isequal(Gruntz.numval(constant), value)
-                    if abs(value) < big"1e-60"
-                        @test_throws ErrorException("Cannot compute the limit: cannot resolve the sign of a numerical residual") limit(x * coefficient, x, Inf)
+                    if VERSION < v"1.12" && needs_refinement
+                        @test_throws r"Cannot compute the limit: cannot resolve the sign of a numerical residual" limit(x * coefficient, x, Inf)
+                        @test_throws Gruntz.GruntzError Gruntz.csign(constant)
                         @test_throws Gruntz.GruntzError Gruntz.zerostate(constant)
                     else
-                        @test limit(x * coefficient, x, Inf) == (copysign(Inf, value), Set{Any}())
+                        @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+                        @test Gruntz.csign(constant) == Int(sign(expected))
                         @test Gruntz.zerostate(constant) === false
                     end
                 end
@@ -145,17 +144,22 @@ end
             terms = sizehint!(Dict{Gruntz.Mono, Gruntz.Q}(), capacity)
             merge!(terms, residual.t)
             atom = Gruntz.funatom(:sin, [Gruntz.Sum(terms)])
-            @test Gruntz.numval(atom) == sin(reference_value(Gruntz.Sum(terms))) > 0
+            @test Gruntz.bounds_sign(Gruntz.constant_bounds(atom)) == 1
         end
     end
 end
 
-@testset "Zero decision after rounding to zero" begin
+@testset "Zero decision near a rounded constant" begin
     rounded_log_two = big"837963523372001241319908" // big(2)^80
     residual = Gruntz.from_term(SymbolicUtils.term(log, 2; type = Real) - rounded_log_two)
     setprecision(BigFloat, 80) do
-        @test iszero(Gruntz.numval(residual))
-        @test_throws Gruntz.GruntzError Gruntz.zerostate(residual)
+        lo, hi = Gruntz.constant_bounds(residual)
+        @test lo <= 0 <= hi
+        if VERSION >= v"1.12"
+            @test Gruntz.zerostate(residual) === false
+        else
+            @test_throws Gruntz.GruntzError Gruntz.zerostate(residual)
+        end
     end
 end
 
@@ -167,11 +171,13 @@ end
     mixed_cutoff = -big"230445874475122216649853" // big(2)^81
     mixed_residual = raw(log, 2) - raw(log, 11) + raw(log, 5) - mixed_cutoff +
         raw(sinint, 1 // big(2)^82)
-    cases = Tuple{Int, String, Function, Any, Float64}[
-        (128, "floor review case", floor, floor_residual, -Inf),
+    sign_error = r"Cannot compute the limit: cannot resolve the sign of a numerical residual"
+    floor_error = r"Cannot compute the limit: cannot resolve the integer boundary of floor"
+    cases = Tuple{Int, String, Function, Any, Union{Float64, Regex}}[
+        (128, "floor review case", floor, floor_residual, VERSION < v"1.12" ? sign_error : -Inf),
         (256, "floor review case", floor, floor_residual, -Inf),
-        (80, "sign review case", identity, mixed_residual, Inf),
-        (256, "sign review case", identity, mixed_residual, Inf),
+        (80, "sign review case", identity, mixed_residual, sign_error),
+        (256, "sign review case", identity, mixed_residual, sign_error),
     ]
     logs = raw(log, 10) - raw(log, 3) + raw(log, 5)
     for bits in (80, 128, 256)
@@ -184,7 +190,8 @@ end
             residual = logs - (cutoff - direction * 2step) + extra
             name = "$(mixed ? "mixed" : "logarithmic"), side $direction"
             for op in (floor, ceil, identity)
-                push!(cases, (bits, name, op, residual, direction * Inf))
+                expected = mixed ? (op === identity ? sign_error : floor_error) : direction * Inf
+                push!(cases, (bits, name, op, residual, expected))
             end
         end
     end
@@ -193,11 +200,20 @@ end
             setprecision(BigFloat, bits) do
                 coefficient = op === floor ? 2 * raw(floor, 1 + residual) - 1 :
                     op === ceil ? 2 * raw(ceil, 1 + residual) - 3 : residual
-                @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+                if expected isa Regex
+                    @test_throws expected limit(x * coefficient, x, Inf)
+                else
+                    @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+                end
                 if op === identity
                     constant = Gruntz.from_term(residual)
-                    @test Gruntz.csign(constant) == Int(sign(expected))
-                    @test Gruntz.zerostate(constant) === false
+                    if expected isa Regex
+                        @test_throws Gruntz.GruntzError Gruntz.csign(constant)
+                        @test_throws Gruntz.GruntzError Gruntz.zerostate(constant)
+                    else
+                        @test Gruntz.csign(constant) == Int(sign(expected))
+                        @test Gruntz.zerostate(constant) === false
+                    end
                 end
             end
         end

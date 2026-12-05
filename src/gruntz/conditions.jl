@@ -71,31 +71,18 @@ function normcond(c::Sum, rel::Symbol)
 end
 
 isparam(a::Atom, x::Atom = CONTEXT[].x) =
-    a.kind === :leaf && a != x && !iswleaf(a) && numval_or_nothing(a) === nothing
+    a.kind === :leaf && a != x && !iswleaf(a) && surely_free(a)
 
-# c as a linear form in its parameter monomials, their numeric factors evaluated:
-# (monomial key => coefficient, constant). `vars` collects the monomials.
 function linform(c::Sum, vars::Dict{String, Mono})
-    d = Dict{String, BigFloat}()
-    k0 = BigFloat(0)
+    d = Dict{String, Q}()
+    k = get(c.t, ONEMONO, zero(Q))
     for (m, q) in c.t
-        v = bigq(q)
-        fs = Pair{Atom, Q}[]
-        for (a, e) in m.fs
-            nv = numval_or_nothing(a)
-            nv === nothing ? push!(fs, a => e) : (v *= nv^bigq(e))
-        end
-        if isempty(fs)
-            k0 += v
-        else
-            pm = Mono(fs)
-            vars[pm.key] = pm
-            d[pm.key] = get(d, pm.key, BigFloat(0)) + v
-        end
+        m == ONEMONO && continue
+        vars[m.key] = m
+        d[m.key] = q
     end
-    return d, k0
+    return d, k
 end
-
 
 ineqs(cd::Cond, vars::Dict{String, Mono}) = cond_ineqs(cd.c, cd.rel, vars)
 # c rel 0, and a condition on a log of a parameter also as one on the parameter (see
@@ -143,6 +130,11 @@ end
 # as are lgrem, fsi and gsi (their arguments tend to +oo) and gamma of a positive number.
 # sinint, erfi and dawson have the sign of their argument, as has li2 (real for u <= 1).
 function atom_sign(a::Atom)
+    if !surely_free(a)
+        structurally_positive(a) && return 1
+        b = constant_bounds(a)
+        return b === nothing ? nothing : bounds_sign(b)
+    end
     a.kind === :fun && a.head in (:exp, :abs, :erfs, :lgrem, :fsi, :gsi, :airyp, :airyr) && return 1
     if a.kind === :fun && a.head === :gamma
         return possible_signs(a.args[1]::Sum; facts = false) == [1] ? 1 : nothing
@@ -168,9 +160,12 @@ end
 function mono_sign(m::Mono)
     sg = 1
     for (a, e) in m.fs
-        isone(denominator(e)) || continue
+        if !isone(denominator(e))
+            surely_free(a) || atom_sign(a) == 1 || return nothing
+            continue
+        end
         sa = atom_sign(a)
-        sa === nothing && return nothing
+        (sa === nothing || iszero(sa)) && return nothing
         sa < 0 && isodd(numerator(e)) && (sg = -sg)
     end
     return sg
@@ -183,11 +178,34 @@ function fact_ineqs(vars::Dict{String, Mono})
         (length(m.fs) == 1 && isone(m.fs[1].second) && m.fs[1].first.kind === :leaf) && continue
         sg = mono_sign(m)
         if sg !== nothing
-            push!(out, Ineq(Dict{String, BigFloat}(key => BigFloat(sg)), BigFloat(0), true))
+            push!(out, Ineq(Dict{String, Q}(key => Q(sg)), zero(Q), true))
         else
             # factors of undecided sign with even exponents: σ m ≥ 0 (a², a² b for b > 0)
             sg = mono_sign(Mono(filter(p -> !(isone(denominator(p.second)) && iseven(numerator(p.second))), m.fs)))
-            sg === nothing || push!(out, Ineq(Dict{String, BigFloat}(key => BigFloat(sg)), BigFloat(0), false))
+            sg === nothing || push!(out, Ineq(Dict{String, Q}(key => Q(sg)), zero(Q), false))
+        end
+    end
+    return out
+end
+
+function constant_ineqs(vars::Dict{String, Mono})
+    out = Ineq[]
+    for (key, m) in vars
+        s = monoS(m, one(Q))
+        surely_free(s) && continue
+        b = constant_bounds(s)
+        b === nothing && continue
+        lo, hi = b
+        # Avoid materializing rationals with unbounded exponents.
+        if iszero(lo) || abs(exponent(lo)) <= 1024
+            push!(out, Ineq(Dict(key => one(Q)), -Q(lo), false))
+        elseif lo > 0
+            push!(out, Ineq(Dict(key => one(Q)), zero(Q), true))
+        end
+        if iszero(hi) || abs(exponent(hi)) <= 1024
+            push!(out, Ineq(Dict(key => -one(Q)), Q(hi), false))
+        elseif hi < 0
+            push!(out, Ineq(Dict(key => -one(Q)), zero(Q), true))
         end
     end
     return out
@@ -231,7 +249,7 @@ function _satisfiable(clist::Vector{Tuple{Sum, Symbol}}, domain)
         real = !isempty(dl) && all(known, dl)
         append!(base, real ? cond_ineqs(c, rel, vars) : ineqs(c, rel, vars))
     end
-    return feasible(append!(base, fact_ineqs(vars)))
+    return feasible(append!(base, constant_ineqs(vars), fact_ineqs(vars)))
 end
 
 # p > 0 for each log(p) of a parameter p in the conditions (p < 0 for log(-p))
@@ -254,7 +272,7 @@ function clear_factors(s::Sum)
     length(s.t) < 2 && return s, 1
     lows = Dict{String, Tuple{Atom, Q}}()
     for m in keys(s.t), (a, e) in m.fs
-        numval_or_nothing(a) === nothing || continue
+        surely_free(a) || continue
         lows[a.key] = (a, min(e, get(lows, a.key, (a, e))[2]))
     end
     for (k, (a, e)) in lows
@@ -310,9 +328,16 @@ function _possible_signs(s::Sum, facts::Bool)
         append!(base, ineqs(cd, vars))
     end
     a, k = linform(s, vars)
-    if all(t -> abs(t) <= FM_TOL, values(a))
-        return abs(k) <= FM_TOL ? [0] : [k > 0 ? 1 : -1]
+    isempty(a) && return [Int(sign(k))]
+    if !surely_free(s)
+        sg = structural_sign(s)
+        sg === nothing || return [sg]
+        b = refine_bounds(b -> bounds_sign(b) !== nothing, s)
+        b === nothing && return [-1, 0, 1]
+        lo, hi = b
+        return [sg for sg in -1:1 if sg == 0 ? lo <= 0 <= hi : sg < 0 ? lo < 0 : hi > 0]
     end
+    append!(base, constant_ineqs(vars))
     facts && append!(base, fact_ineqs(vars))
     out = Int[]
     feasible(push!(copy(base), Ineq(negate(a), -k, true))) && push!(out, -1)
@@ -350,7 +375,7 @@ end
 function univariate_poly(s::Sum)
     p = nothing
     for m in keys(s.t), (a, e) in m.fs
-        (a.kind === :leaf && isone(denominator(e)) && e > 0 && numval_or_nothing(a) === nothing) ||
+        (a.kind === :leaf && isone(denominator(e)) && e > 0 && surely_free(a)) ||
             return nothing
         p === nothing ? (p = a) : (p.key == a.key || return nothing)
     end
@@ -693,14 +718,11 @@ function polydiv_exact(N::Sum, d::Sum)
 end
 
 function approximate_constant_sign(s::Sum)
-    v = try
-        numval(s)
-    catch err
-        err isa FreeSymbol && return nothing
-        err isa GruntzError && rethrow()
-        throw(GruntzError("cannot evaluate constant $(skey(s))"))
-    end
-    return resolved_numeric_sign(v)
+    surely_free(s) && return nothing
+    b = refine_bounds(b -> bounds_sign(b) !== nothing, s)
+    sg = b === nothing ? nothing : bounds_sign(b)
+    sg === nothing && throw(GruntzError("cannot resolve the sign of a numerical residual"))
+    return sg
 end
 
 function csign(s::Sum)::Int
@@ -721,7 +743,8 @@ function zerostate(s::Sum)
     sg = structural_sign(s)
     sg === nothing || return iszero(sg)
     ident_zero(s) && return true
-    approximate_constant_sign(s) === nothing || return false
+    sg = approximate_constant_sign(s)
+    sg === nothing || return iszero(sg)
     if !CONTEXT[].cases
         # p - |p| vanishes for every p ≥ 0, not at isolated values: not generic, so the
         # sign of p is needed (√((M+1)²) = |M+1|, SymPy #23525)
@@ -770,7 +793,7 @@ function positive_factors(m::Mono, c::Q)
             push!(kept, a => e)
             continue
         end
-        if !hasvar(a) && (numval_or_nothing(a) !== nothing || !isone(denominator(e)))
+        if !hasvar(a) && (!surely_free(a) || !isone(denominator(e)))
             push!(kept, a => e)
             continue
         end
@@ -799,7 +822,7 @@ function positive_factors(m::Mono, c::Q)
 end
 # whether c*m needs `positive_factors`: a negative coefficient, or a parameter
 needs_signs(m::Mono, c::Q) =
-    c < 0 || any(p -> !hasvar(p.first) && numval_or_nothing(p.first) === nothing, m.fs)
+    c < 0 || any(p -> !hasvar(p.first) && surely_free(p.first), m.fs)
 negatom(a::Atom) = scaleS(atomS(a), Q(-1))
 
 # log needs a positive argument, a fractional power a nonnegative one (positive for a
@@ -816,22 +839,19 @@ function require_positive(s::Sum; strict::Bool = true, what::String = "log")
         s
     end
     ratconst(k) === nothing || return
-    if !any(m -> any(p -> numval_or_nothing(p.first) === nothing, m.fs), keys(k.t))
-        # a numeric constant: one that is surely negative (log(-2 + √3), the limit of
-        # acosh(u) = log(u + sqrt(u^2 - 1)) at u = -2) is retried on the principal branch
-        v = try
-            numval(k)
-        catch err
-            err isa Union{GruntzError, DomainError} || rethrow()
-            return
+    if !surely_free(k)
+        sg = structural_sign(k)
+        if sg === nothing
+            ident_zero(k) && (sg = 0)
+            sg === nothing && (sg = approximate_constant_sign(k))
         end
-        v < -1.0e-30 && throw(
+        (sg == 1 || (sg == 0 && !strict)) && return
+        throw(
             GruntzError(
-                what == "log" ? "log of a negative number" :
+                what == "log" ? "log of a nonpositive number" :
                     "complex power of a negative number", :undefined
             )
         )
-        return
     end
     ps = possible_signs(k)
     (ps == [1] || ps == [0]) && return

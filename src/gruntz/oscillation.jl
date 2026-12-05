@@ -78,22 +78,35 @@ end
 # [lo, hi]^e, for e an integer or [lo, hi] nonnegative; 0 excluded for e < 0
 function ivpow(a::Iv, e::Q)
     e < 0 && !onesigned(a) && oscfail()
-    f = Float64(e)
-    a.cplx && return cplxiv(modbound(a)^f)
-    lo, hi = a.lo^f, a.hi^f
-    lo, hi = min(lo, hi), max(lo, hi)
-    isinteger(e) && iseven(numerator(e)) && a.lo < 0 < a.hi && (lo = 0.0)
-    return widen(lo, hi, a.exact)
+    lo, hi = if a.cplx
+        0.0, modbound(a)
+    else
+        a.lo, a.hi
+    end
+    b = pow_bounds(big_bounds(lo, hi), e)
+    b === nothing && oscfail()
+    l, h = float_bounds(b)
+    return a.cplx ? cplxiv(h) : widen(l, h, a.exact)
 end
 
-# the value of a constant, or nothing (a parameter)
-function float_or_nothing(c::Sum)
-    return try
-        Float64(numval(c))
-    catch err
-        err isa FreeSymbol || rethrow()
-        nothing
-    end
+function float_bounds(b::ConstantBounds)
+    lo, hi = Float64(b[1], RoundDown), Float64(b[2], RoundUp)
+    (isfinite(lo) && isfinite(hi)) || oscfail()
+    return lo, hi
+end
+
+function oscillation_constant(c::Sum)
+    b = refine_bounds(b -> bounds_sign(b) !== nothing, c)
+    b === nothing && oscfail()
+    return b
+end
+
+big_bounds(lo::Float64, hi::Float64) = (BigFloat(lo; precision = 53), BigFloat(hi; precision = 53))
+
+function scale_bounds(b::ConstantBounds, lo::Float64, hi::Float64)
+    scaled = mul_bounds(b, big_bounds(lo, hi))
+    scaled === nothing && oscfail()
+    return scaled
 end
 
 # Does `a` oscillate, or contain something that does?
@@ -143,31 +156,38 @@ function rate(R::OscRater, s::Sum)::Rated
         lim(R, mulS(r.P, powS(D, Q(-1)))) isa Infinity && (D = r.P)
     end
     iD = powS(D, Q(-1))
-    same = Tuple{Float64, Rated}[]
+    same = Tuple{ConstantBounds, Rated}[]
     for r in cands
         c = lim(R, mulS(r.P, iD))
         c isa Infinity && oscfail()
         numzero(c, R.x) && continue
-        v = float_or_nothing(c)
-        v === nothing && oscfail()
-        push!(same, (v, r))
+        push!(same, (oscillation_constant(c), r))
     end
     if all(p -> p[2].iv === nothing, same)
         # several terms P_j (1 + o(1)) of the same order may cancel to a lower order
         length(same) == 1 && return same[1][2]
-        t = sum(first, same)
-        abs(t) > IV_TOL * sum(p -> abs(p[1]), same) || oscfail()
-        return Rated(foldl(addS, (p[2].P for p in same); init = zeroS()), nothing)
+        p = foldl(addS, (p[2].P for p in same); init = zeroS())
+        b = oscillation_constant(lim(R, mulS(p, iD)))
+        bounds_sign(b) in (-1, 1) || oscfail()
+        return Rated(p, nothing)
     end
     if any(p -> p[2].iv !== nothing && p[2].iv.cplx, same)
-        return Rated(D, cplxiv(sum(p -> abs(p[1]) * (p[2].iv === nothing ? 1.0 : modbound(p[2].iv)), same)))
+        bound = 0.0
+        for (v, r) in same
+            scale = r.iv === nothing ? 1.0 : modbound(r.iv)
+            lo, hi = float_bounds(scale_bounds(v, -scale, scale))
+            bound = nextfloat(bound + max(-lo, hi))
+        end
+        isfinite(bound) || oscfail()
+        return Rated(D, cplxiv(bound))
     end
-    lo = hi = 0.0
+    total = (BigFloat(0), BigFloat(0))
     for (v, r) in same
         a, b = r.iv === nothing ? (1.0, 1.0) : (r.iv.lo, r.iv.hi)
-        lo += min(v * a, v * b)
-        hi += max(v * a, v * b)
+        total = add_bounds(total, scale_bounds(v, a, b))
+        total === nothing && oscfail()
     end
+    lo, hi = float_bounds(total)
     nb = count(p -> p[2].iv !== nothing, same)
     exact = nb == 1 && any(p -> p[2].iv !== nothing && p[2].iv.exact, same)
     return Rated(D, widen(lo, hi, exact))
@@ -242,10 +262,10 @@ function rate_exp(R::OscRater, u::Sum)
     L isa Infinity && oscfail()
     numzero(L, R.x) && return Rated(mkexp(U0), nothing)
     r.iv !== nothing && r.iv.cplx && oscfail()
-    v = float_or_nothing(L)
-    v === nothing && oscfail()
     a, b = r.iv === nothing ? (1.0, 1.0) : (r.iv.lo, r.iv.hi)
-    return Rated(mkexp(U0), widen(exp(min(v * a, v * b)), exp(max(v * a, v * b)), r.iv === nothing || r.iv.exact))
+    lb, ub = scale_bounds(oscillation_constant(L), a, b)
+    lo, hi = float_bounds((lower(exp(lb)), upper(exp(ub))))
+    return Rated(mkexp(U0), widen(lo, hi, r.iv === nothing || r.iv.exact))
 end
 
 # log(P (β + o(1))) = log(P) + log(β) + o(1)
@@ -260,9 +280,11 @@ function rate_log(R::OscRater, u::Sum)
         numzero(L, R.x) && oscfail()
         return Rated(lP, nothing)
     end
-    v = float_or_nothing(L)
-    v === nothing && oscfail()
-    return Rated(oneS(), widen(v + log(iv.lo), v + log(iv.hi), iv.exact))
+    logs = (lower(log(BigFloat(iv.lo; precision = 53))), upper(log(BigFloat(iv.hi; precision = 53))))
+    b = add_bounds(oscillation_constant(L), logs)
+    b === nothing && oscfail()
+    lo, hi = float_bounds(b)
+    return Rated(oneS(), widen(lo, hi, iv.exact))
 end
 
 # |P (β + o(1))| = |P| (|β| + o(1)), P of eventual sign

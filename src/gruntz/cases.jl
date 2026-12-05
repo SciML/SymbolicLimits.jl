@@ -65,7 +65,7 @@ function split_target(c::Sum; zerotest::Bool = false)
     end
     vars = Dict{String, Mono}()
     a, k0 = linform(c, vars)
-    (length(a) == 1 && abs(k0) <= FM_TOL) || return c
+    (length(a) == 1 && iszero(k0)) || return c
     for (at, _) in only(values(vars)).fs
         atom_sign(at) === nothing || continue
         return at.kind === :leaf ? atomS(at) :

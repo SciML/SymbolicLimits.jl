@@ -20,167 +20,170 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# ---------------------------------------------------------------------------
-# Numeric evaluation
-# ---------------------------------------------------------------------------
-# --- numeric evaluation (for signs of constants) -----------------------------
-# Real numbers convert directly. Other `Number` leaves (e.g. SymEngine's `Basic`
-# constants) are tried through Float64; anything that is not a finite number is a
-# free symbol (a parameter), and `FreeSymbol` is thrown.
-struct FreeSymbol <: Exception
-    h::Any
-end
-
-function resolved_numeric_sign(v)
-    isfinite(v) && abs(v) >= big"1e-60" ||
-        throw(GruntzError("cannot resolve the sign of a numerical residual"))
-    return v > 0 ? 1 : -1
-end
-
-function leaf_big(h)
-    h isa Real && return BigFloat(h)
-    if h isa Function            # a callable leaf answers without an exception
-        v = leaf_value(h)
-        v === nothing && throw(FreeSymbol(h))
-        return BigFloat(v)
-    end
-    for conv in (BigFloat, Float64)
-        try
-            v = BigFloat(conv(h))
-            isfinite(v) && return v
-        catch
-        end
-    end
-    throw(FreeSymbol(h))
-end
-
-# functions that SpecialFunctions evaluates in Float64 only; fsi and gsi are the
-# auxiliary functions of sinint and cosint
-fsi(t) = SpecialFunctions.cosint(t) * sin(t) - (SpecialFunctions.sinint(t) - π / 2) * cos(t)
-gsi(t) = -SpecialFunctions.cosint(t) * cos(t) - (SpecialFunctions.sinint(t) - π / 2) * sin(t)
-const F64_FUNS = Dict{Symbol, Function}(
-    :sinint => SpecialFunctions.sinint, :cosint => SpecialFunctions.cosint,
-    :erfi => SpecialFunctions.erfi, :dawson => SpecialFunctions.dawson,
-    :fsi => fsi, :gsi => gsi, :expinti => SpecialFunctions.expinti,
-    :eiaux => t -> exp(-t) * SpecialFunctions.expinti(t)
-)
-
-const AIRY_FUNS = Dict(
-    :airyai => SpecialFunctions.airyai, :airybi => SpecialFunctions.airybi,
-    :airyaiprime => SpecialFunctions.airyaiprime, :airybiprime => SpecialFunctions.airybiprime
-)
-# the auxiliary functions of the Airy functions at -oo (see `resolve_airy`), at ζ = 2/3 v^(3/2)
-function airyaux(h::Symbol, ζ::Float64)
-    v = (3ζ / 2)^(2 / 3)
-    s, c = sincos(ζ - π / 4)
-    if h in (:airyp, :airyq)
-        ai, bi, k = SpecialFunctions.airyai(-v), SpecialFunctions.airybi(-v), sqrt(π) * v^(1 / 4)
-        return h === :airyp ? k * (ai * c - bi * s) : k * (ai * s + bi * c)
-    end
-    ai, bi, k = SpecialFunctions.airyaiprime(-v), SpecialFunctions.airybiprime(-v), sqrt(π) / v^(1 / 4)
-    return h === :airyr ? k * (ai * s + bi * c) : k * (bi * s - ai * c)
-end
+const ConstantBounds = Tuple{BigFloat, BigFloat}
 
 struct NumericCache
     precision::Int
     rounding::RoundingMode
-    atoms::Dict{Atom, BigFloat}
+    atoms::Dict{Atom, ConstantBounds}
 end
-NumericCache() = NumericCache(precision(BigFloat), rounding(BigFloat), Dict{Atom, BigFloat}())
+NumericCache() = NumericCache(precision(BigFloat), rounding(BigFloat), Dict{Atom, ConstantBounds}())
 
-function numval(a::Atom)
+# MPFR rounds each primitive to an adjacent representable number. Stepping
+# outward also encloses the exact result at underflow and overflow.
+lower(x::BigFloat) = prevfloat(x)
+upper(x::BigFloat) = nextfloat(x)
+
+function constant_bounds(lo::BigFloat, hi::BigFloat)
+    return isfinite(lo) && isfinite(hi) ? (lo, hi) : nothing
+end
+
+function add_bounds(a::ConstantBounds, b::ConstantBounds)
+    a[1] == a[2] == 0 && return b
+    b[1] == b[2] == 0 && return a
+    return constant_bounds(lower(a[1] + b[1]), upper(a[2] + b[2]))
+end
+
+function mul_bounds(a::ConstantBounds, b::ConstantBounds)
+    if a[1] == a[2] == 1
+        return b
+    elseif b[1] == b[2] == 1
+        return a
+    end
+    products = (a[1] * b[1], a[1] * b[2], a[2] * b[1], a[2] * b[2])
+    return constant_bounds(lower(minimum(products)), upper(maximum(products)))
+end
+
+function pow_bounds(a::ConstantBounds, e::Q)
+    isone(e) && return a
+    lo, hi = a
+    if isinteger(e)
+        n = numerator(e)
+        n < 0 && lo <= 0 <= hi && return nothing
+        p, q = lo^n, hi^n
+        minval = iseven(n) && lo <= 0 <= hi ? zero(lo) : lower(min(p, q))
+        return constant_bounds(minval, upper(max(p, q)))
+    end
+    (lo < 0 || (iszero(lo) && e < 0)) && return nothing
+    exponent = constant_bounds(e)
+    exponent === nothing && return nothing
+    p, q = exponent
+    (p <= 0 <= q) && return nothing
+    values = (lo^p, lo^q, hi^p, hi^q)
+    return constant_bounds(max(zero(lo), lower(minimum(values))), upper(maximum(values)))
+end
+
+function constant_bounds(q::Q)
+    n, d = abs(numerator(q)), denominator(q)
+    p, r = BigFloat(n, RoundDown), BigFloat(n, RoundUp)
+    a, b = BigFloat(d, RoundDown), BigFloat(d, RoundUp)
+    all(isfinite, (p, r, a, b)) || return nothing
+    iszero(n) && return (p, r)
+    if a == b == 1
+        return q > 0 ? (p, r) : (-r, -p)
+    end
+    lo, hi = max(zero(p), lower(p / b)), upper(r / a)
+    return q > 0 ? constant_bounds(lo, hi) : constant_bounds(-hi, -lo)
+end
+
+function constant_bounds(a::Atom)
     cache = CONTEXT[].numeric_cache
     if cache !== nothing && cache.precision == precision(BigFloat) &&
             cache.rounding === rounding(BigFloat) && a.kind !== :leaf &&
             all(u -> ratconst(u::Sum) !== nothing, a.args)
-        return get!(() -> evaluate_atom(a), cache.atoms, a)
+        bounds = get(cache.atoms, a, nothing)
+        bounds === nothing || return bounds
+        bounds = evaluate_atom_bounds(a)
+        bounds === nothing || (cache.atoms[a] = bounds)
+        return bounds
     end
-    return evaluate_atom(a)
+    return evaluate_atom_bounds(a)
 end
 
-function evaluate_atom(a::Atom)
+function evaluate_atom_bounds(a::Atom)
     if a.kind === :leaf
-        return leaf_big(a.head)
+        h = a.head
+        h === π || h === Base.MathConstants.eulergamma || h === Base.MathConstants.catalan || return nothing
+        return (BigFloat(h, RoundDown), BigFloat(h, RoundUp))
     elseif a.kind === :base
-        return numval(a.args[1]::Sum)
+        return constant_bounds(a.args[1]::Sum)
     end
-    u = a.args[1]::Sum
-    if a.head === :sign
-        sg = structural_sign(u)
-        sg === nothing || return BigFloat(sg)
+
+    h, u = a.head, a.args[1]::Sum
+    if h === :log && get(u.t, ONEMONO, zero(Q)) == 1
+        b = constant_bounds(subS(u, oneS()))
+        (b === nothing || b[1] <= -1) && return nothing
+        return constant_bounds(lower(log1p(b[1])), upper(log1p(b[2])))
     end
-    v = numval(u)
-    if a.head in (:besselk, :kaux)
-        ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
-        k = SpecialFunctions.besselk(ν, t)
-        return BigFloat(a.head === :besselk ? k : k / (sqrt(π / (2t)) * exp(-t)))
-    elseif a.head in (:besselj, :jred)
-        ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
-        J = BigFloat(SpecialFunctions.besselj(ν, t))
-        return a.head === :besselj ? J : J / (v / 2)^BigFloat(ν)
-    elseif a.head === :uigamma
-        return BigFloat(SpecialFunctions.gamma(Float64(v), Float64(numval(a.args[2]::Sum))))
-    elseif a.head in (:erfcxre, :erfcxim)
-        w = SpecialFunctions.erfcx(complex(Float64(v), Float64(numval(a.args[2]::Sum))))
-        return BigFloat(a.head === :erfcxre ? real(w) : imag(w))
-    elseif a.head in (:besseli, :iaux)
-        ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
-        return BigFloat(
-            a.head === :besseli ? SpecialFunctions.besseli(ν, t) :
-                SpecialFunctions.besselix(ν, t) * sqrt(2π * t)
-        )
+
+    b = constant_bounds(u)
+    b === nothing && return nothing
+    lo, hi = b
+    if h === :exp
+        return constant_bounds(max(zero(lo), lower(exp(lo))), upper(exp(hi)))
+    elseif h === :log
+        lo > 0 || return nothing
+        return constant_bounds(lower(log(lo)), upper(log(hi)))
+    elseif h === :atan
+        return constant_bounds(lower(atan(lo)), upper(atan(hi)))
+    elseif h === :erf
+        return constant_bounds(lower(SpecialFunctions.erf(lo)), upper(SpecialFunctions.erf(hi)))
+    elseif h === :sin || h === :cos
+        # Both functions have Lipschitz constant 1 on the real line.
+        v = h === :sin ? sin(lo) : cos(lo)
+        width = upper(hi - lo)
+        return (max(-one(v), lower(lower(v) - width)), min(one(v), upper(upper(v) + width)))
+    elseif h === :abs
+        return (lo <= 0 <= hi ? zero(lo) : min(abs(lo), abs(hi)), max(abs(lo), abs(hi)))
+    elseif h === :sign
+        sg = bounds_sign(b)
+        return sg === nothing ? nothing : (BigFloat(sg), BigFloat(sg))
+    elseif h === :floor
+        return (floor(lo), floor(hi))
+    elseif h === :fracpart
+        f = floor(lo)
+        f == floor(hi) || return (zero(lo), one(hi))
+        return add_bounds(b, (-f, -f))
     end
-    a.head === :zeta && return BigFloat(SpecialFunctions.zeta(Float64(v)))
-    a.head in keys(AIRY_FUNS) && return BigFloat(AIRY_FUNS[a.head](Float64(v)))
-    a.head in (:airyp, :airyq, :airyr, :airys) && return BigFloat(airyaux(a.head, Float64(v)))
-    a.head === :polygamma &&
-        return BigFloat(SpecialFunctions.polygamma(Int(numval(a.args[2]::Sum)), Float64(v)))
-    if a.head === :psiaux                    # ψ^(k)(v), less log(v) for k = 0
-        k = Int(numval(a.args[2]::Sum))
-        return BigFloat(SpecialFunctions.polygamma(k, Float64(v))) - (k == 0 ? log(v) : zero(v))
-    end
-    return a.head === :exp ? exp(v) : a.head === :log ? log(v) : a.head === :sin ? sin(v) :
-        a.head === :atan ? atan(v) : a.head === :erf ? SpecialFunctions.erf(v) :
-        a.head === :erfs ? SpecialFunctions.erfcx(v) : a.head === :gamma ? SpecialFunctions.gamma(v) :
-        a.head in keys(F64_FUNS) ? BigFloat(F64_FUNS[a.head](Float64(v))) :
-        a.head === :lgrem ? SpecialFunctions.loggamma(v) - ((v - 1 / 2) * log(v) - v + log(2 * big(π)) / 2) : a.head === :abs ? abs(v) : a.head === :floor ? floor(v) : a.head === :fracpart ? v - floor(v) :
-        a.head === :sign ? BigFloat(resolved_numeric_sign(v)) :
-        a.head === :clausen2 ? clausen2_big(v) : a.head === :li2 ? li2_big(v) :
-        a.head === :lambertw ? lambertw_big(v) : a.head === :wexp ? wexp_big(v) :
-        a.head === :cos ? cos(v) : throw(GruntzError("cannot evaluate $(a.head)"))
+    return nothing
 end
-function numval(s::Sum)
-    acc = BigFloat(0)
+
+function constant_bounds(s::Sum)
+    r = ratconst(s)
+    r === nothing || return constant_bounds(r)
+    acc = (BigFloat(0), BigFloat(0))
     for (m, c) in s.t
-        v = BigFloat(numerator(c)) / BigFloat(denominator(c))
+        v = constant_bounds(c)
+        v === nothing && return nothing
         for (a, e) in m.fs
-            v *= numval(a)^(BigFloat(numerator(e)) / BigFloat(denominator(e)))
+            b = constant_bounds(a)
+            b === nothing && return nothing
+            p = pow_bounds(b, e)
+            p === nothing && return nothing
+            v = mul_bounds(v, p)
+            v === nothing && return nothing
         end
-        acc += v
+        acc = add_bounds(acc, v)
+        acc === nothing && return nothing
     end
     return acc
 end
-bigq(q::Q) = BigFloat(numerator(q)) / BigFloat(denominator(q))
 
-# Does the atom contain a leaf that is certainly a free symbol? Decided without
-# exceptions for callable leaves (a `throw` costs ~40 μs, for its backtrace, and atoms
-# are tested often); other leaves are left to `numval`.
-surely_free(h) = h isa Function && !(h isa Real) && leaf_value(h) === nothing
-function surely_free(a::Atom)
-    a.kind === :leaf && return surely_free(a.head)
-    return any(u -> any(m -> any(p -> surely_free(p.first), m.fs), keys((u::Sum).t)), a.args)
-end
+bounds_sign((lo, hi)::ConstantBounds) = lo > 0 ? 1 : hi < 0 ? -1 : lo == hi == 0 ? 0 : nothing
 
-# the value of an atom, or nothing for an atom with parameters
-function numval_or_nothing(a::Atom)
-    surely_free(a) && return nothing
-    return try
-        numval(a)
-    catch err
-        err isa Union{FreeSymbol, DomainError} || rethrow()
-        nothing
+function refine_bounds(f, s::Sum)
+    b = constant_bounds(s)
+    b !== nothing && f(b) && return b
+    # Scoped precision changes are local to this task starting with Julia 1.12.
+    if VERSION >= v"1.12" && precision(BigFloat) < 512
+        return setprecision(() -> constant_bounds(s), BigFloat, 512)
     end
+    return b
 end
+
+surely_free(h) = !(h isa Number)
+surely_free(a::Atom) = a.kind === :leaf ? surely_free(a.head) : any(surely_free, a.args)
+surely_free(s::Sum) = any(m -> any(p -> surely_free(p.first), m.fs), keys(s.t))
 
 # Cl₂(v): v reduced to (-π, π], then v - v log|v| + Σ |B_2n| / (2n (2n+1)!) v^(2n+1),
 # whose terms decrease at least like 4^(-n)
@@ -219,31 +222,3 @@ function li2_big(v::BigFloat)
     return s
 end
 li2(t::Real) = Float64(li2_big(BigFloat(t)))
-
-# The principal branch of Lambert's W, for v >= -1/e, by Halley's iteration
-function lambertw_big(v::BigFloat)
-    v < -exp(big(-1)) && throw(DomainError(v, "lambertw of a number below -1/e"))
-    iszero(v) && return v
-    d = 1 + exp(big(1)) * v
-    d < 10eps(BigFloat) && return big(-1)
-    w = v < -big"0.25" ? sqrt(2d) - 1 : v < 3 ? log1p(v) : log(v) - log(log(v))
-    for _ in 1:200
-        e = exp(w)
-        f = w * e - v
-        wn = w - f / (e * (w + 1) - (w + 2) * f / (2w + 2))
-        abs(wn - w) <= eps(BigFloat) * (1 + abs(wn)) && return wn
-        w = wn
-    end
-    return w
-end
-# W(exp(L)), by Newton's iteration on F + log(F) = L for large L
-function wexp_big(L::BigFloat)
-    L < 2 && return lambertw_big(exp(L))
-    F = L - log(L)
-    for _ in 1:200
-        Fn = F - (F + log(F) - L) / (1 + 1 / F)
-        abs(Fn - F) <= eps(BigFloat) * (1 + abs(Fn)) && return Fn
-        F = Fn
-    end
-    return F
-end

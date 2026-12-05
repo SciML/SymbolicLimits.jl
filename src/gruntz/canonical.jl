@@ -317,7 +317,7 @@ function _abs_even_undecided(kept::Mono, q::Q)
 end
 _undecided_even(a::Atom, e::Q, q::Q) = isone(denominator(e)) && iseven(numerator(e)) &&
     (isodd(numerator(e * q)) || iseven(denominator(e * q))) &&
-    !hasvar(a) && numval_or_nothing(a) === nothing && atom_sign(a) === nothing
+    !hasvar(a) && surely_free(a) && atom_sign(a) === nothing
 
 # c^q = (c^(1/k))^(k q) for the largest k dividing q's denominator with c a perfect
 # k-th power: 4^(1/4) = 2^(1/2)
