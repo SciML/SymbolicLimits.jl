@@ -945,7 +945,7 @@ function numzero(s::Sum, x::Atom)
         k = Mono(filter(p -> hasleaf(p.first, x.key), m.fs))
         groups[k] = addS(get(groups, k, zeroS()), monoS(Mono(filter(p -> !hasleaf(p.first, x.key), m.fs)), c))
     end
-    zs = [zerostate(g) for g in values(groups)]
+    zs = [zerostate(g) for (_, g) in ordered_terms(groups)]
     any(z -> z === false, zs) && return false
     i = findfirst(z -> z isa NeedSign, zs)
     i === nothing || throw(zs[i])
@@ -988,7 +988,7 @@ function drop_zero_groups(f::Sum, w::Atom, x::Atom)
     length(groups) == length(f.t) && return f      # nothing to combine
     out = zeroS()
     changed = false
-    for (k, g) in groups
+    for (k, g) in ordered_terms(groups)
         if length(g.t) > 1 && zerostate(g) === true
             changed = true
             continue

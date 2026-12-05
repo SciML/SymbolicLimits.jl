@@ -78,7 +78,7 @@ isparam(a::Atom, x::Atom = CONTEXT[].x) =
 function linform(c::Sum, vars::Set{Mono})
     d = Dict{Mono, BigFloat}()
     k0 = BigFloat(0)
-    for (m, q) in c.t
+    for (m, q) in ordered_terms(c.t)
         v = bigq(q)
         fs = Pair{Atom, Q}[]
         for (a, e) in m.fs
@@ -717,20 +717,25 @@ function evaluate_constant_sign(s::Sum)
 end
 
 function checked_numeric_sign(s::Sum)
-    length(s.t) <= 1 && return resolved_numeric_sign(numval(s))
     bits = precision(BigFloat)
-    # Some atoms are evaluated in Float64 even when the surrounding sum uses BigFloat.
-    sg = separated_numeric_sign(s, min(bits, 53))
-    sg === nothing || return sg
+    if length(s.t) <= 1
+        v = numval(s)
+        abs(v) > ldexp(one(v), 8 - bits) && return resolved_numeric_sign(v)
+    else
+        v, scale = numeric_subtotals(s)
+        # Some atoms are evaluated in Float64 even when the sum uses BigFloat.
+        separated_from_zero(s, v, scale, min(bits, 53)) && return resolved_numeric_sign(v)
+    end
     @static if VERSION >= v"1.12"
         if precision_refinable(s)
-            retry_bits = max(256, 2bits)
-            sg = setprecision(() -> separated_numeric_sign(s, retry_bits), BigFloat, retry_bits)
-            sg === nothing && throw(GruntzError("cannot resolve the sign of a numerical residual"))
-            return sg
+            refined = refined_subtotals(s, bits)
+            refined === nothing && throw(GruntzError("cannot resolve the sign of a numerical residual"))
+            return resolved_numeric_sign(refined)
         end
+        return resolved_numeric_sign(v)
+    else
+        return resolved_numeric_sign(length(s.t) <= 1 ? v : reference_numeric_value(s))
     end
-    return reference_numeric_sign(s)
 end
 
 function csign(s::Sum)::Int
@@ -769,7 +774,7 @@ end
 # when |q| is taken as q or as -q; or nothing
 function abs_cancel(s::Sum)
     seen = Set{String}()
-    for m in keys(s.t), (a, _) in m.fs
+    for (m, _) in ordered_terms(s.t), (a, _) in m.fs
         (a.kind === :fun && a.head === :abs && !(a.key in seen)) || continue
         push!(seen, a.key)
         q = a.args[1]::Sum

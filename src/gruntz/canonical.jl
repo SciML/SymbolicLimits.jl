@@ -51,6 +51,17 @@ Base.isequal(a::Mono, b::Mono) = a === b || (a.digest == b.digest && a.fs == b.f
 Base.:(==)(a::Mono, b::Mono) = isequal(a, b)
 Base.hash(a::Mono, h::UInt) = hash(a.digest, h)
 
+function monomial_lt(a::Mono, b::Mono)
+    for ((atom_a, exp_a), (atom_b, exp_b)) in zip(a.fs, b.fs)
+        atom_a.key == atom_b.key || return isless(atom_a.key, atom_b.key)
+        exp_a == exp_b || return exp_a < exp_b
+    end
+    return length(a.fs) < length(b.fs)
+end
+
+ordered_terms(terms::Dict{Mono, T}) where {T} =
+    length(terms) <= 1 ? terms : sort!(collect(terms); lt = monomial_lt, by = first)
+
 struct Sum
     t::Dict{Mono, Q}
 end

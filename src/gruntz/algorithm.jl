@@ -121,7 +121,7 @@ end
 function mrv(e::Sum, x::Atom)::Vector{Atom}
     Ω = Atom[]
     hasleaf(e, x.key) || return Ω
-    for m in keys(e.t), (a, _) in m.fs
+    for (m, _) in ordered_terms(e.t), (a, _) in m.fs
         Ω = mrv_max(Ω, mrv_atom(a, x), x)
     end
     return Ω
@@ -172,7 +172,7 @@ function mrv_leadterm(e::Sum, x::Atom)
         Ω = ok ? newΩ : mrv(e, x)
         any(==(x), Ω) && throw(GruntzError("internal error while moving up"))
     end
-    sort!(Ω; by = a -> length(a.key))
+    sort!(Ω; by = a -> (length(a.key), a.key))
     g1 = Ω[1].args[1]::Sum
     σ = sgn(g1, x)
     wS = atomS(WLEAF)

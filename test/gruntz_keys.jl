@@ -79,6 +79,54 @@ end
     end
 end
 
+@testset "Nested limit signs near numerical cancellation" begin
+    @syms x::Real
+    t(f, args...) = SymbolicUtils.term(f, args...; type = Real)
+    c = big"722211217755809866618217" // big"302231454903657293676544"
+    logs = t(log, 10) - t(log, 11) + t(log, 12)
+    fine_step = 1 // big(2)^128
+    fine_cutoff = setprecision(BigFloat, 512) do
+        floor(BigInt, log(BigFloat(120) / 11) / fine_step) * fine_step
+    end
+    near_zero = (
+        (128, c, 1 // big(2)^81),
+        (256, fine_cutoff, fine_step),
+    )
+    if VERSION >= v"1.12"
+        near_zero = ((80, c, 1 // big(2)^81), (128, fine_cutoff, fine_step), near_zero...)
+    end
+    cases = (
+        ("sine", u -> t(sin, u)),
+        ("logarithm", u -> t(log, 1 + u)),
+        ("exponential", u -> t(exp, t(sin, u)) - 1),
+        ("power", u -> t(^, 1 + t(sin, u), 1 // 2) - 1),
+    )
+    setprecision(BigFloat, 80) do
+        @test limit(x * t(sin, logs - c), x, Inf) == (Inf, Set{Any}())
+    end
+    for (bits, cutoff, step) in near_zero, (offset, expected) in ((0, Inf), (step, -Inf))
+        setprecision(BigFloat, bits) do
+            for (name, f) in cases
+                @testset "$name at $bits bits, expected $expected" begin
+                    coefficient = f(logs - (cutoff + offset))
+                    @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+                    @test Gruntz.zerostate(Gruntz.from_term(coefficient)) === false
+                end
+            end
+        end
+    end
+    setprecision(BigFloat, 128) do
+        residual = Gruntz.from_term(logs - c)
+        values = map((0, 64, 256)) do capacity
+            terms = sizehint!(Dict{Gruntz.Mono, Gruntz.Q}(), capacity)
+            merge!(terms, residual.t)
+            atom = Gruntz.funatom(:sin, [Gruntz.Sum(terms)])
+            return Gruntz.numval(atom)
+        end
+        @test values[1] == values[2] == values[3] > 0
+    end
+end
+
 @static if VERSION >= v"1.12"
     @testset "Zero decision after rounding to zero" begin
         rounded_log_two = big"837963523372001241319908" // big(2)^80

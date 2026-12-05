@@ -34,14 +34,6 @@ negate(a::Dict{Mono, BigFloat}) = Dict{Mono, BigFloat}(v => -t for (v, t) in a)
 const FM_TOL = 1.0e-40          # a Float64: a BigFloat constant is unsafe in precompiled code
 const FM_MAX_ROWS = 500
 
-function fm_variable_lt(a::Mono, b::Mono)
-    for ((atom_a, exp_a), (atom_b, exp_b)) in zip(a.fs, b.fs)
-        atom_a.key == atom_b.key || return isless(atom_a.key, atom_b.key)
-        exp_a == exp_b || return exp_a < exp_b
-    end
-    return length(a.fs) < length(b.fs)
-end
-
 # Fourier–Motzkin elimination: whether the inequalities have a real solution, the
 # monomials taken as independent variables. A system that grows too large is taken
 # to be feasible (nothing is pruned).
@@ -62,7 +54,7 @@ function feasible(cs::Vector{Ineq})
         v, best = first(keys(counts)), typemax(Int)
         for (u, (npos, nneg)) in counts
             rows = length(cs) - npos - nneg + npos * nneg
-            if rows < best || (rows == best && fm_variable_lt(u, v))
+            if rows < best || (rows == best && monomial_lt(u, v))
                 v, best = u, rows
             end
         end

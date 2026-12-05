@@ -100,7 +100,7 @@ end
 function low_precision_log_sign(s::Sum)
     length(s.t) <= 32 || return nothing
     total, magnitude = BigFloat(0), BigFloat(0)
-    for (m, c) in s.t
+    for (m, c) in ordered_terms(s.t)
         length(m.fs) <= 8 || return nothing
         v = bigq(c)
         for (a, e) in m.fs
@@ -127,29 +127,29 @@ function evaluate_atom(a::Atom)
     if a.kind === :leaf
         return leaf_big(a.head)
     elseif a.kind === :base
-        return numval(a.args[1]::Sum)
+        return numeric_argument(a.args[1]::Sum)
     end
     u = a.args[1]::Sum
     if a.head === :sign
         sg = structural_sign(u)
         sg === nothing || return BigFloat(sg)
     end
-    v = numval(u)
+    v = numeric_argument(u)
     if a.head in (:besselk, :kaux)
-        ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
+        ν, t = Float64(numeric_argument(a.args[2]::Sum)), Float64(v)
         k = SpecialFunctions.besselk(ν, t)
         return BigFloat(a.head === :besselk ? k : k / (sqrt(π / (2t)) * exp(-t)))
     elseif a.head in (:besselj, :jred)
-        ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
+        ν, t = Float64(numeric_argument(a.args[2]::Sum)), Float64(v)
         J = BigFloat(SpecialFunctions.besselj(ν, t))
         return a.head === :besselj ? J : J / (v / 2)^BigFloat(ν)
     elseif a.head === :uigamma
-        return BigFloat(SpecialFunctions.gamma(Float64(v), Float64(numval(a.args[2]::Sum))))
+        return BigFloat(SpecialFunctions.gamma(Float64(v), Float64(numeric_argument(a.args[2]::Sum))))
     elseif a.head in (:erfcxre, :erfcxim)
-        w = SpecialFunctions.erfcx(complex(Float64(v), Float64(numval(a.args[2]::Sum))))
+        w = SpecialFunctions.erfcx(complex(Float64(v), Float64(numeric_argument(a.args[2]::Sum))))
         return BigFloat(a.head === :erfcxre ? real(w) : imag(w))
     elseif a.head in (:besseli, :iaux)
-        ν, t = Float64(numval(a.args[2]::Sum)), Float64(v)
+        ν, t = Float64(numeric_argument(a.args[2]::Sum)), Float64(v)
         return BigFloat(
             a.head === :besseli ? SpecialFunctions.besseli(ν, t) :
                 SpecialFunctions.besselix(ν, t) * sqrt(2π * t)
@@ -159,9 +159,9 @@ function evaluate_atom(a::Atom)
     a.head in keys(AIRY_FUNS) && return BigFloat(AIRY_FUNS[a.head](Float64(v)))
     a.head in (:airyp, :airyq, :airyr, :airys) && return BigFloat(airyaux(a.head, Float64(v)))
     a.head === :polygamma &&
-        return BigFloat(SpecialFunctions.polygamma(Int(numval(a.args[2]::Sum)), Float64(v)))
+        return BigFloat(SpecialFunctions.polygamma(Int(numeric_argument(a.args[2]::Sum)), Float64(v)))
     if a.head === :psiaux                    # ψ^(k)(v), less log(v) for k = 0
-        k = Int(numval(a.args[2]::Sum))
+        k = Int(numeric_argument(a.args[2]::Sum))
         return BigFloat(SpecialFunctions.polygamma(k, Float64(v))) - (k == 0 ? log(v) : zero(v))
     end
     return a.head === :exp ? exp(v) : a.head === :log ? log(v) : a.head === :sin ? sin(v) :
@@ -185,15 +185,15 @@ end
 
 function numval(s::Sum)
     v = BigFloat(0)
-    for (m, c) in s.t
+    for (m, c) in ordered_terms(s.t)
         v += numterm(m, c)
     end
     return v
 end
 
-function separated_numeric_sign(s::Sum, bits::Int)
+function numeric_subtotals(s::Sum)
     positive, negative = BigFloat(0), BigFloat(0)
-    for (m, c) in s.t
+    for (m, c) in ordered_terms(s.t)
         v = numterm(m, c)
         if signbit(v)
             negative += v
@@ -201,10 +201,36 @@ function separated_numeric_sign(s::Sum, bits::Int)
             positive += v
         end
     end
-    total = positive + negative
-    # Scale the summation tolerance by the larger same-sign subtotal.
-    abs(total) > length(s.t) * ldexp(max(positive, -negative), 8 - bits) || return nothing
-    return resolved_numeric_sign(total)
+    return positive + negative, max(positive, -negative)
+end
+
+separated_from_zero(s::Sum, total, scale, bits) =
+    abs(total) > length(s.t) * ldexp(scale, 8 - bits)
+
+function refined_subtotals(s::Sum, bits::Int)
+    retry_bits = max(256, 2bits)
+    return setprecision(BigFloat, retry_bits) do
+        v, scale = numeric_subtotals(s)
+        separated_from_zero(s, v, scale, retry_bits) ? v : nothing
+    end
+end
+
+function numeric_argument(s::Sum)
+    length(s.t) <= 1 && return numval(s)
+    v, scale = numeric_subtotals(s)
+    bits = precision(BigFloat)
+    separated_from_zero(s, v, scale, min(bits, 53)) && return v
+    @static if VERSION >= v"1.12"
+        if precision_refinable(s)
+            refined = refined_subtotals(s, bits)
+            refined === nothing || return BigFloat(refined)
+            ident_zero(s) && return BigFloat(0)
+            throw(GruntzError("cannot resolve the value of a numerical residual"))
+        end
+        return v
+    else
+        return reference_numeric_value(s)
+    end
 end
 
 function precision_refinable(a::Atom)
@@ -221,10 +247,9 @@ end
 Base.isequal(a::TextHashMono, b::TextHashMono) = isequal(a.mono, b.mono)
 Base.hash(m::TextHashMono, h::UInt) = hash(m.text, h)
 
-function reference_numeric_sign(s::Sum)
-    terms = Dict(TextHashMono(m, monotext(m)) => c for (m, c) in s.t)
-    v = foldl((v, (m, c)) -> v + numterm(m.mono, c), terms; init = BigFloat(0))
-    return resolved_numeric_sign(v)
+function reference_numeric_value(s::Sum)
+    terms = Dict(TextHashMono(m, monotext(m)) => c for (m, c) in ordered_terms(s.t))
+    return foldl((v, (m, c)) -> v + numterm(m.mono, c), terms; init = BigFloat(0))
 end
 
 bigq(q::Q) = isinteger(q) ? BigFloat(numerator(q)) : BigFloat(numerator(q)) / BigFloat(denominator(q))

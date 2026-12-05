@@ -19,5 +19,9 @@ determines how conditions and output terms are presented. Constant signs
 and numeric atom values are memoized within one assumption context, at its
 BigFloat precision and rounding mode. On Julia 1.12 and later, signs of short
 logarithmic sums can be resolved in a task-scoped 64-bit evaluation with a
-roundoff guard. Canonical arithmetic and substitution reuse exact identities
-and accumulate terms in a single dictionary where possible.
+roundoff guard. Numeric sums are reduced in monomial factor order. When an
+atom's argument or a constant sign is close to cancellation, refinable terms
+are evaluated at higher task-local precision. Julia versions with global
+BigFloat precision use the reference text-key order for ambiguous sums.
+Canonical arithmetic and substitution reuse exact identities and accumulate
+terms in a single dictionary where possible.
