@@ -55,35 +55,28 @@ limit(expr, var::BasicSymbolic, h) = limit(expr, var, h, _AUTO)
 limit(expr, var::BasicSymbolic, h, side::Symbol) = expr
 function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
     side ∈ (:left, :right, :both, _AUTO) || throw(ArgumentError("Unknown side: $side"))
-    wrapped = has_wrapped_irrational(expr)
-    h = wrapped ? unwrap_const(h) : h
-    if h isa Real && isinf(h)
-        allowed_side = signbit(h) ? :right : :left
-        side ∈ (allowed_side, _AUTO) ||
-            throw(ArgumentError("Cannot take limit on the $side side of $h"))
-    end
-    wrapped && return irrational_limit(expr, var, h, side)
-    has_wrapped_irrational(h) && throw(unsupported_irrational_limit())
-    function solve_at_infinity(shifted, assumptions...)
-        has_wrapped_irrational(shifted) && throw(unsupported_irrational_limit())
-        return limit_inf(shifted, var, assumptions...)
-    end
     return if isinf(h)
         if signbit(h)
-            solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => -var)))
+            side ∈ (:right, _AUTO) ||
+                throw(ArgumentError("Cannot take limit on the $side side of -Inf"))
+            has_wrapped_irrational(expr) && return irrational_limit_inf(expr, var, h)
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => -var)), var)
         else
-            solve_at_infinity(expr)
+            side ∈ (:left, _AUTO) ||
+                throw(ArgumentError("Cannot take limit on the $side side of Inf"))
+            has_wrapped_irrational(expr) && return irrational_limit_inf(expr, var, h)
+            limit_inf(expr, var)
         end
     else
         if side == :left
-            solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)))
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
         elseif side == :right
-            solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)))
+            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
         else
             @assert side ∈ (:both, _AUTO)
             assumptions = LimitAssumptions()
-            left = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), assumptions)
-            right = solve_at_infinity(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), assumptions)
+            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var, assumptions)
+            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var, assumptions)
             limits_equal(left, right, assumptions) ||
                 throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
             right, assumptions.recorded

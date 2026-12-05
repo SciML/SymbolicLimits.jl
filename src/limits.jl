@@ -67,7 +67,7 @@ has_wrapped_irrational(expr::BasicSymbolic) =
 unsupported_irrational_limit() =
     ArgumentError("This combination of an irrational constant and other terms is not supported")
 
-function irrational_limit(expr, var, h, side)
+function irrational_limit_inf(expr, var, h)
     assumptions = Set{Any}()
     constant = wrapped_irrational(expr)
     constant === nothing || return constant, assumptions
@@ -80,27 +80,10 @@ function irrational_limit(expr, var, h, side)
     variable_first || b === var || throw(unsupported_irrational_limit())
     constant = wrapped_irrational(variable_first ? b : a)
     constant === nothing && throw(unsupported_irrational_limit())
-    reciprocal = op === (/) && !variable_first
-    if h isa BasicSymbolic
-        symtype(h) <: Real && !(var in SymbolicUtils.search_variables(h)) ||
-            throw(unsupported_irrational_limit())
-        reciprocal && push!(assumptions, SymbolicUtils.term(!=, h, 0; type = Bool))
-        value = SymbolicUtils.term(op, variable_first ? h : a, variable_first ? b : h; type = symtype(expr))
-        return value, assumptions
-    end
-    h isa Union{Float16, Float32, Float64, BigFloat, Integer, Rational, AbstractIrrational} &&
-        !isnan(h) || throw(unsupported_irrational_limit())
-    pole = reciprocal && iszero(h)
-    if pole || isinf(h)
-        pole && side ∉ (:left, :right) && throw(unsupported_irrational_limit())
-        negative = pole ? side === :left : signbit(h)
-        negative = xor(negative, op !== (+) && signbit(float(constant)))
-        T = promote_type(typeof(h), typeof(constant))
-        magnitude = reciprocal && !pole ? zero(T) : T(Inf)
-        return (negative ? -magnitude : magnitude), assumptions
-    end
-    value = reciprocal ? constant / h : op(h, constant)
-    return value, assumptions
+    negative = xor(signbit(h), op !== (+) && signbit(float(constant)))
+    T = promote_type(typeof(h), typeof(constant))
+    magnitude = op === (/) && !variable_first ? zero(T) : T(Inf)
+    return (negative ? -magnitude : magnitude), assumptions
 end
 
 function isknownzero(expr)
