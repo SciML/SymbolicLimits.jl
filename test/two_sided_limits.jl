@@ -190,3 +190,52 @@ end
         end
     end
 end
+
+@testset "Real domains of inverse functions" begin
+    @testset "$f outside its real domain" for (f, args) in (
+            (atanh, (2 + 1 / u, -2 + 1 / u, 1 + 1 / u, -1 - 1 / u)),
+            (acosh, (-2 + 1 / u, 1 - 1 / u)),
+            (asin, (1 + 1 / u, -1 - 1 / u)),
+            (acos, (1 + 1 / u, -1 - 1 / u)),
+            (asec, (1 - 1 / u, -1 + 1 / u)),
+            (acsc, (1 - 1 / u, -1 + 1 / u)),
+            (asech, (-1 / u, 1 + 1 / u)),
+            (acoth, (1 - 1 / u, -1 + 1 / u)),
+            (acsch, (0, sin(u))),
+        )
+        for arg in args
+            @test_throws DomainError limit(term(f, arg) / u, u, Inf)
+        end
+    end
+
+    @testset "$f within its real domain" for (f, arg, expected) in (
+            (atanh, 1 / u, 0), (atanh, 1 - 1 / u, Inf), (atanh, -1 + 1 / u, -Inf),
+            (acosh, 1 + 1 / u, 0), (acosh, 1, 0),
+            (asin, 1 - 1 / u, π / 2), (asin, -1 + 1 / u, -π / 2), (asin, 1, π / 2),
+            (acos, 1 - 1 / u, 0), (acos, -1 + 1 / u, Float64(π)), (acos, -1, Float64(π)),
+            (asec, 1 + 1 / u, 0), (acsc, -1 - 1 / u, -π / 2),
+            (asech, 1 - 1 / u, 0), (acoth, 1 + 1 / u, Inf), (acsch, u, 0),
+        )
+        value, assumptions = limit(term(f, arg) / (1 + 1 / u), u, Inf)
+        @test isempty(assumptions)
+        @test unwrap_const(simplify(value)) ≈ expected
+    end
+
+    @test limit(term(acosh, 1 + u), u, 0, :right) == (0, Set{Any}())
+    @test_throws DomainError limit(term(acosh, -2 + 1 / u), u, Inf)
+    @test_throws DomainError limit(term(acosh, 1 + u), u, 0, :left)
+    @test_throws DomainError limit(term(acosh, 1 + u), u, 0, :both)
+    @test limit(term(atanh, 1 / u) / u, u, Inf) == (0, Set{Any}())
+
+    function evaluate(value, sample)
+        isequal(value, a) && return sample
+        iscall(value) && return operation(value)(map(arg -> evaluate(arg, sample), arguments(value))...)
+        return unwrap_const(value)
+    end
+
+    value, assumptions = limit(u * term(atanh, a + u), u, 0, :right)
+    @test value == 0
+    for (sample, valid) in ((-2, false), (-1, true), (0, true), (1, false), (2, false))
+        @test all(condition -> evaluate(condition, sample), assumptions) == valid
+    end
+end

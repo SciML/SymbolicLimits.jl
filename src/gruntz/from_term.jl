@@ -291,7 +291,10 @@ function apply_op(op, a::Vector{Sum})
     elseif haskey(RECIPROCALS, n) && na == 1
         powS(apply_op(RECIPROCALS[n], a), Q(-1))      # sec = 1/cos, coth = 1/tanh, ...
     elseif n === :asin && na == 1                     # asin(u) = atan(u / sqrt(1 - u^2))
-        mkatan(mulS(a[1], powS(subS(oneS(), mulS(a[1], a[1])), -half)))
+        u = a[1]
+        r = ratconst(u)
+        r in (-1, 1) ? scaleS(atomS(PI_ATOM), r * half) :
+            mkatan(mulS(u, powS(subS(oneS(), mulS(u, u)), -half)))
     elseif n === :acos && na == 1                     # acos(u) = π/2 - asin(u)
         subS(scaleS(atomS(PI_ATOM), half), apply_op(:asin, a))
     elseif n in (:asec, :acsc, :acot) && na == 1      # asec(u) = acos(1/u), ...

@@ -2,8 +2,8 @@ using ScopedValues: ScopedValue, with
 import SpecialFunctions
 
 const _GRUNTZ_SYMBOLS = ScopedValue{Dict{BasicSymbolic, Int}}()
-# A missing exponent denotes a logarithm argument.
-const _RealDomain = Tuple{BasicSymbolic, Union{Nothing, Rational{Int}, BasicSymbolic}}
+const _RealDomain = Tuple{BasicSymbolic, Union{Function, Rational{Int}, BasicSymbolic}}
+const _RESTRICTED_INVERSES = (asin, acos, atanh, acosh, asec, acsc, asech, acoth, acsch)
 
 isconstant(t::BasicSymbolic) = !issym(t) && !iscall(t)
 
@@ -47,8 +47,10 @@ function _check_supported(t::BasicSymbolic, forbidden = nothing, domains = nothi
         if domains !== nothing
             if op === log
                 for arg in args
-                    _real_type(arg) && push!(domains, (arg, nothing))
+                    _real_type(arg) && push!(domains, (arg, log))
                 end
+            elseif op in _RESTRICTED_INVERSES && length(args) == 1 && _real_type(only(args))
+                push!(domains, (only(args), op))
             elseif op === sqrt && length(args) == 1 && _real_type(only(args))
                 push!(domains, (only(args), 1 // 2))
             elseif op === (^) && length(args) == 2
@@ -73,6 +75,26 @@ function _integer_exponent(t)
     return iscall(t) && operation(t) in (floor, ceil, trunc, round)
 end
 
+function _domain_constraints(a, op::Function)
+    one = Gruntz.oneS()
+    if op === log
+        return ((a, :positive),)
+    elseif op === acsch
+        return ((Gruntz.mulS(a, a), :positive),)
+    elseif op === acosh
+        return ((Gruntz.subS(a, one), :nonnegative),)
+    elseif op === asech
+        return ((a, :positive), (Gruntz.subS(one, a), :nonnegative))
+    elseif op in (asec, acsc, acoth)
+        bound = Gruntz.subS(Gruntz.mkabs(a), one)
+        return ((bound, op === acoth ? :positive : :nonnegative),)
+    end
+    relation = op === atanh ? :positive : :nonnegative
+    return ((Gruntz.addS(a, one), relation), (Gruntz.subS(one, a), relation))
+end
+
+_domain_constraints(a, exponent) = ((a, :power),)
+
 function _check_real_domains(domains, xa, point, dir; iscase = false)
     isempty(domains) && return nothing
     x = Gruntz.atomS(xa)
@@ -86,17 +108,27 @@ function _check_real_domains(domains, xa, point, dir; iscase = false)
             dir === :- ? (Gruntz.subS(p, step),) :
             (Gruntz.addS(p, step), Gruntz.subS(p, step))
     end
-    for (arg, exponent) in domains
+    for (arg, rule) in domains
         a = with(() -> Gruntz.from_term(arg), Gruntz.DEFER_DOMAIN => true)
-        sign = Gruntz.structural_sign(a)
-        for approach in approaches
-            s = sign === nothing ? _approach_sign(a, xa, approach) : sign
-            s > 0 && continue
-            s == 0 && exponent !== nothing && _nonnegative_exponent(exponent, xa, approach) && continue
-            msg = exponent === nothing ? "Expected an eventually positive real logarithm argument" :
-                "Real non-integer power is undefined along the approach"
-            iscase && throw(Gruntz.GruntzError("$msg: $arg", :domain))
-            throw(DomainError(arg, msg))
+        for (constraint, relation) in _domain_constraints(a, rule)
+            sign = Gruntz.structural_sign(constraint)
+            for approach in approaches
+                s = sign === nothing ? _approach_sign(constraint, xa, approach) : sign
+                s > 0 && continue
+                s == 0 && (
+                    relation === :nonnegative ||
+                        (relation === :power && _nonnegative_exponent(rule, xa, approach))
+                ) && continue
+                msg = if rule === log
+                    "Expected an eventually positive real logarithm argument"
+                elseif rule isa Function
+                    "Real $rule is undefined along the approach"
+                else
+                    "Real non-integer power is undefined along the approach"
+                end
+                iscase && throw(Gruntz.GruntzError("$msg: $arg", :domain))
+                throw(DomainError(arg, msg))
+            end
         end
     end
     return nothing
@@ -198,7 +230,7 @@ function _parametric_limit(expr, var, point, dir, domains)
     end
     generic = findall(case -> case.second !== :undefined && case.second !== :domain, cases.cases)
     if isempty(generic) && any(case -> case.second === :domain, cases.cases)
-        throw(DomainError(expr, "A real logarithm or power is undefined on the requested approach"))
+        throw(DomainError(expr, "A real operation is undefined on the requested approach"))
     end
     if length(generic) > 1
         filter!(i -> all(c -> c.rel === :!=, cases.cases[i].first), generic)

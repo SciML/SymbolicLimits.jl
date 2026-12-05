@@ -82,6 +82,11 @@ end
 function constant_bounds(a::Atom)
     if a.kind === :leaf
         h = a.head
+        if h === Base.MathConstants.golden
+            r = sqrt(BigFloat(5))
+            unit = one(r)
+            return (lower((unit + lower(r)) / 2), upper((unit + upper(r)) / 2))
+        end
         h === π || h === Base.MathConstants.eulergamma || h === Base.MathConstants.catalan || return nothing
         return (BigFloat(h, RoundDown), BigFloat(h, RoundUp))
     elseif a.kind === :base
