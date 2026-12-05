@@ -23,6 +23,10 @@ let limit = ((args...) -> SymbolicLimits.limit_inf(args...)[1]),
     @test [get_series_term((ω + ω^2)^2, ω, nothing, i) for i in 2:5] == [1, 2, 1, 0]
     @test get_series_term(ω^2, ω, nothing, 2) == 1
     @test get_series_term(ω^2, ω, nothing, 1) == 0
+    @test get_series_term((1 + ω)^8, ω, nothing, 0) === 1
+    @test get_series_term((10 + ω)^19, ω, nothing, 0) == big(10)^19
+    @test get_series_term((3ω)^4, ω, nothing, 4) == 81
+    @test get_series_term(ω^2, ω, nothing, 500) == 0
     @test_throws ErrorException get_series_term((1 + ω)^1.5, ω, nothing, 1)
     @test get_series_term(ω^(big(2)^70), ω, nothing, 1) == 0
     @test_throws ErrorException get_series_term((1 + ω)^(big(2)^70), ω, nothing, 1)

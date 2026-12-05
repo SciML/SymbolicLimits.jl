@@ -39,3 +39,13 @@ using Test, SymbolicLimits, SymbolicUtils
     largest = typemax(Int)
     @test series_term((largest + x)^2, 1) == 2 * big(largest)
 end
+
+@testset "Finite polynomial cancellation" begin
+    a = 0.25 + eps(Float64)
+    b = 3a
+    f(x) = (1 + a * x)^15 - (1 + b * x)^5
+    expr = (f(x) - f(-x)) / x^2
+    for side in (:left, :right)
+        @test limit(expr, x, 0, side)[1] == 0
+    end
+end
