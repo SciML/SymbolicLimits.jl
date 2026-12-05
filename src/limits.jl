@@ -194,7 +194,13 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         end
     end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
-    isempty(Ω) && return (expr, sign(expr))
+    if isempty(Ω)
+        if is_exp(expr)
+            arg = unwrap_const(only(arguments(expr)))
+            arg isa Real && isfinite(arg) && return (expr, 1)
+        end
+        return (expr, sign(expr))
+    end
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
@@ -611,16 +617,21 @@ function get_series_term(
             arg = only(arguments(expr))
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             sm = i == 0 ? one(Field) : zero(Field) # k == 0 adds one to the sum
+            exponent === Inf && return sm
             if exponent == 0
                 # e^c0 * sum (s-t0)^k/k!
                 # TODO: refactor this to share code for the "sum of powers of a series" form
                 for k in 1:i
                     term = i ÷ k
                     if term * k == i # integral
-                        sm += get_series_term(arg, ω, h, term, assumptions)^k / factorial(k) # this could overflow... oh well. It'll error if it does.
+                        t = get_series_term(arg, ω, h, term, assumptions)
+                        isknownzero(t) && continue
+                        sm += t^k / factorial(k) # this could overflow... oh well. It'll error if it does.
                     end
                 end
-                sm * exp(get_series_term(arg, ω, h, exponent, assumptions))
+                c0 = get_series_term(arg, ω, h, 0, assumptions)
+                simplified = simplify(strong_log_exp_simplify(c0), expand = true)
+                isknownzero(simplified) ? sm : sm * exp(c0)
             else
                 @assert exponent > 0 # from the theory.
                 # sum s^k/k!
@@ -704,6 +715,28 @@ function get_series_term(
     return i == 0 ? expr : zero(Field)
 end
 
+function contains_log_of_nonadditive_argument(expr)
+    iscall(expr) || return false
+    args = arguments(expr)
+    (operation(expr) == log && !isadd(only(args))) && return true
+    return any(contains_log_of_nonadditive_argument, args)
+end
+
+function contains_exp_outside_log(expr)
+    iscall(expr) || return false
+    op = operation(expr)
+    op == exp && return true
+    op == log && return false
+    return any(contains_exp_outside_log, arguments(expr))
+end
+
+function contains_exp_quotient(expr)
+    iscall(expr) || return false
+    args = arguments(expr)
+    (isdiv(expr) && all(contains_exp_outside_log, args)) && return true
+    return any(contains_exp_quotient, args)
+end
+
 """
     get_leading_exponent(expr, ω, h, assumptions)
 
@@ -775,6 +808,12 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             error("Not implemented: $op")
         end
     elseif isadd(expr)
+        if h !== nothing && contains_log_of_nonadditive_argument(expr) &&
+                !contains_exp_quotient(expr)
+            # The logarithm can cancel against the exponent defining the basis.
+            residual = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
+            zero_equivalence(residual, assumptions) && return Inf
+        end
         exponent = minimum(
             get_leading_exponent(arg, ω, h, assumptions)
                 for arg in arguments(expr)
