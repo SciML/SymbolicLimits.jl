@@ -4,47 +4,67 @@ CurrentModule = SymbolicLimits
 
 # SymbolicLimits.jl
 
-SymbolicLimits.jl is a Julia package for computing symbolic limits using the Gruntz algorithm. It provides robust limit computation for complex symbolic expressions involving exponentials, logarithms, and algebraic operations.
+SymbolicLimits.jl computes symbolic limits of SymbolicUtils expressions with the
+algorithm from Dominik Gruntz's thesis
+[*On Computing Limits in a Symbolic Manipulation System*](https://doi.org/10.3929/ethz-a-001631582)
+(ETH Zürich, 1996).
 
-## Overview
-
-Computing symbolic limits is a fundamental operation in symbolic mathematics, but it's also computationally challenging. Zero equivalence of log-exp functions is undecidable and reducible to computing symbolic limits. SymbolicLimits.jl implements the Gruntz algorithm to handle this complexity by using a heuristic zero-equivalence detector and tracking all assumptions made during computation.
-
-## Key Features
-
-- **Robust Limit Computation**: Handles complex expressions involving exponentials and logarithms
-- **Assumption Tracking**: Returns both the limit result and the assumptions required for correctness
-- **Gruntz Algorithm**: Implements the state-of-the-art algorithm for symbolic limits
-- **Direction Support**: Supports left-sided, right-sided, and two-sided limits
+The implementation is adapted from [GruntzLimit.jl](https://github.com/jverzani/GruntzLimit.jl)
+by John Verzani (jverzani) and contributors, and keeps their MIT license.
 
 ## Quick Start
 
-```julia
-using SymbolicLimits, SymbolicUtils
+```jldoctest
+julia> using SymbolicLimits, SymbolicUtils
 
-@syms x::Real
+julia> @syms x::Real a::Real;
 
-# Basic limits
-limit(exp(x+exp(-x))-exp(x), x, Inf)
-limit(-1/x, x, Inf)
-limit(-x / log(x), x, Inf)
+julia> limit(exp(x + exp(-x)) - exp(x), x, Inf)[1]
+1
+
+julia> limit(sin(x) / x, x, 0)[1]
+1
+
+julia> limit((x^2 - 1) / (x - 1), x, 1)[1]
+2
+
+julia> limit((sin(x) - sin(a)) / (x - a), x, a)[1]
+cos(a)
 ```
 
-## Limitations and Assumptions
+## Supported expressions
 
-Since zero equivalence is undecidable, SymbolicLimits uses heuristics and tracks assumptions. The returned result is correct if all tracked assumptions hold. In practice, the heuristics are reliable for most mathematical expressions encountered in typical use cases.
+Expressions may combine rational operations, powers with any real exponent, `exp`,
+`log`, trigonometric and hyperbolic functions and their inverses, `abs`, `sign`, `erf`
+and related special functions. The limit point is `Inf`, `-Inf`, a finite number, or a
+symbolic expression that does not contain the limit variable. The limit variable and the
+other symbols are treated as real. Fractional powers and logarithms use the principal
+complex branch, so the left-hand limit of `sqrt(x)` at zero is zero.
 
-## Algorithm Background
+## Assumptions
 
-The package implements the Gruntz algorithm (1996), which handles limits by:
+`limit` returns `(value, assumptions)`. The returned result is correct if the assumptions
+all hold. The assumptions are conditions on the free parameters that exclude
+exceptional values:
 
-1. Finding most rapidly varying subexpressions (MRV sets)
-2. Rewriting expressions in terms of distinguished subexpressions
-3. Computing series expansions around the most varying terms
-4. Extracting leading coefficients and exponents
+```jldoctest
+julia> using SymbolicLimits, SymbolicUtils
 
-See [Opt-in Gruntz backend](@ref) for trigonometric and special functions,
-fractional powers, and finite symbolic points.
+julia> @syms x::Real a::Real b::Real;
+
+julia> limit(sin(a * x) / sin(b * x), x, 0)
+(a / b, Set(Any[b != 0]))
+```
+
+When the limit depends on the sign of a parameter, as for `a * x` at `Inf`, `limit`
+throws an error that lists the cases. Substitute a value or an expression of known sign
+for the parameter to compute one of them.
+
+Zero equivalence of exp-log expressions is undecidable. Exact zeros are decided
+symbolically, and some signs of constants are estimated numerically. When a required
+zero or sign test cannot be resolved, `limit` throws an error instead of returning a
+value that depends on it. When the limit does not exist, `limit` throws an
+`ArgumentError`.
 
 ## API Reference
 

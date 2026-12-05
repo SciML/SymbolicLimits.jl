@@ -1,0 +1,130 @@
+import SymbolicLimits: SymbolicLimits, limit
+using SymbolicUtils: @syms, BasicSymbolic
+using TermInterface: maketerm
+using SpecialFunctions: erf
+using Test
+
+module CustomTrig
+    sin(t::Real) = 2t
+end
+
+struct DownstreamExpression end
+limit(::DownstreamExpression, ::BasicSymbolic, h, side::Symbol) = :downstream
+
+@syms x::Real a::Real
+exact(op, args...) = maketerm(typeof(x), op, Any[args...], nothing)
+
+@testset "Finite limits and directions" begin
+    # Taylor coefficients at zero and the usual derivative of erf.
+    @test limit(Base.sin(x) / x, x, 0) == (1, Set())
+    @test limit((1 - cos(x)) / x^2, x, 0)[1] == 1 // 2
+    @test limit(atan(x) / x, x, 0)[1] == 1
+    @test limit(erf(x), x, Inf)[1] == 1
+    @test isequal(limit(erf(x) / x, x, 0)[1], 2 * exact(identity, π)^(-1 // 2))
+    @test limit((x^2 - 1) / (x - 1), x, 1)[1] == 2  # x + 1
+    @test limit(1 / x^2, x, 0)[1] == Inf            # same on both sides
+    @test limit(1 / x, x, 0, :left)[1] == -Inf
+    @test limit(1 / x, x, 0, :right)[1] == Inf
+    @test limit(atan(x) / x, x, -Inf, :right)[1] == 0
+end
+
+@testset "Symbolic limit points and results" begin
+    pi_term = exact(identity, π)
+    @test limit(sin(x)^2 / (1 + cos(x)), x, pi_term)[1] == 2 # identity gives 1 - cos(x)
+    @test limit((pi_term / 2 - x) * tan(x), x, pi_term / 2)[1] == 1
+    @test limit(cos(2x), x, pi_term / 4)[1] == 0
+    @test isequal(limit((sin(x) - sin(a)) / (x - a), x, a)[1], cos(a))
+    @test isequal(limit((exp(x) - exp(a)) / (x - a), x, a)[1], exp(a))
+    @test isequal(limit(sin(a * x) / x, x, 0)[1], a)
+    @test isequal(limit(atan(x), x, Inf)[1], (1 // 2) * pi_term)
+end
+
+@testset "Growth and Gruntz thesis examples" begin
+    @test limit(sqrt(x^2 + x) - x, x, Inf)[1] == 1 // 2  # rationalize the numerator
+    @test limit(log(x)^10 / x^(1 // 10), x, Inf)[1] == 0
+    @test limit(exp(x) * (exp(1 / x - exp(-x)) - exp(1 / x)), x, Inf)[1] == -1 # §8.1
+    @test limit((3^x + 5^x)^(1 / x), x, Inf)[1] == 5                         # §8.12
+    @test limit(exp(x) * (sin(1 / x + exp(-x)) - sin(1 / x + exp(-x^2))), x, Inf)[1] == 1 # §8.21
+end
+
+@testset "Unsupported input and validation" begin
+    custom = exact(CustomTrig.sin, x) / x
+    @test_throws r"Unsupported operation: sin from .*CustomTrig" limit(custom, x, 0)
+    @test_throws r"Unsupported operation" limit(Base.sin(x), x, exact(CustomTrig.sin, 1))
+
+    downstream = DownstreamExpression()
+    @test limit(downstream, x, 0, :right) === :downstream
+    @test limit(downstream, x, 0) === :downstream
+
+    @test limit(3, x, 0) == 3
+    @test_throws ArgumentError limit(sin(x), x, Inf)
+    @test_throws ArgumentError limit(1 / x, x, 0, :both)
+    @test_throws ArgumentError limit(sin(x), x, Inf, :right)
+    @test_throws ArgumentError limit(sin(x), x, 0, :up)
+    @test_throws ArgumentError limit(x, x + 1, 0)
+    @test_throws ArgumentError limit(x, x, x)
+
+    # The limit is 0 at a = 1 and differs elsewhere.
+    value, assumptions = limit(sin(x) / (a - 1 + x), x, 0)
+    @test value == 0
+    @test string.(collect(assumptions)) == ["a != 1"]
+    @test_throws ArgumentError limit((a - 1) * sin(1 / x), x, 0)
+end
+
+@testset "Typed leaves and finite points" begin
+    @syms im::Real __gruntz_w__::Real y
+    @test limit(sin(im) / im, im, 0)[1] == 1
+    @test limit(sin(y) / y, y, 0)[1] == 1
+    @test limit(sin(__gruntz_w__) / __gruntz_w__, __gruntz_w__, 0)[1] == 1
+    @test limit(floor(x), x, 1, :left)[1] == 0
+
+    for p in (prevfloat(1.0), nextfloat(1.0))
+        @test limit(1 / (x - 1), x, p, :right)[1] == inv(p - 1)
+        @test limit(1 / (x - p), x, 1.0, :right)[1] == inv(1.0 - p)
+    end
+    @test limit(1 / (x - 1), x, 1.0, :right)[1] == Inf
+end
+
+@testset "Fractional powers at finite points" begin
+    @test limit(x^(1 // 2), x, 4, :right) == (2, Set{Any}())
+    for p in (0.0001, 0.1)
+        power, assumptions = limit(x^p, x, 2, :right)
+        @test isempty(assumptions)
+        @test Float64(power) == 2.0^p
+    end
+end
+
+@testset "Small symbolic coefficients" begin
+    tiny_point = exact(exp, -200)
+    c = exact(Base.sin, tiny_point)
+    @test isequal(limit(Base.sin(x), x, tiny_point)[1], exact(Base.sin, exact(exp, 1)^(-200)))
+    @test limit(c * x, x, Inf)[1] == Inf
+    @test_throws ArgumentError limit(1 + c * sign(x), x, 0, :both)
+
+    exact_zero = exact(Base.sin, exact(identity, π))
+    @test limit(exact_zero * x, x, Inf)[1] == 0
+    @test limit(1 + exact_zero * sign(x), x, 0, :both)[1] == 1
+
+    residual = c - tiny_point
+    @test_throws r"Cannot compute the limit" limit(residual * x, x, Inf)
+    @test_throws r"Cannot compute the limit" limit(1 + residual * sign(x), x, 0, :both)
+end
+
+@testset "Exact logarithmic cancellation" begin
+    coefficient = exact(log, 1 + exact(exp, 3)) - exact(log, 1 + exact(exp, -3)) - 3
+    @test limit(x * coefficient, x, Inf) == (0, Set{Any}())
+end
+
+@testset "Sums of logarithms" begin
+    e = exact(exp, 1)
+    d = 1 + e
+    a = 1 + 1 / d + e / d
+    log_a, log_two, log_three, log_seven = exact.(log, (a, 2, 3, 7))
+
+    @test limit(x * (log_a - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test limit(x * (log_a + log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test limit(x * (log_a - log_two + log_three), x, Inf) == (Inf, Set{Any}())
+    @test limit(x * (log_a + log_three - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test limit(x * (2log_a - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
+    @test limit(x * (log_a + log_three - exact(log, 6)), x, Inf) == (0, Set{Any}())
+end

@@ -17,7 +17,6 @@ makedocs(;
     ),
     pages = [
         "Home" => "index.md",
-        "Opt-in Gruntz backend" => "gruntz.md",
     ]
 )
 

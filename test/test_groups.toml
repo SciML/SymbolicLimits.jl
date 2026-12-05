@@ -8,9 +8,5 @@ versions = ["1"]
 os = ["ubuntu-latest"]
 arch = "x86"
 
-[Gruntz]
-versions = ["lts", "1", "pre"]
-os = ["ubuntu-latest", "macOS-latest", "windows-latest"]
-
 [QA]
 versions = ["lts", "1"]
