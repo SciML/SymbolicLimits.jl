@@ -584,13 +584,9 @@ function negconst(a::Sum)
     r = ratconst(a)
     r !== nothing && return r < 0
     hasleaf(a, CONTEXT[].x.key) && return false
-    v = try
-        numval(a)
-    catch err
-        err isa FreeSymbol || rethrow()
-        return false
-    end
-    return v < 0
+    sg = structural_sign(a)
+    sg === nothing && (sg = approximate_constant_sign(a))
+    return sg == -1
 end
 
 # altsign(u) = (-1)^u, for u with the limit variable: real only for an integer u. For

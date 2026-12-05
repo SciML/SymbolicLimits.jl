@@ -49,7 +49,6 @@ function Ex(q::Q, r::Sum)
     return Ex(q, r, skey(r))
 end
 israt(a::Ex) = a.rkey == "0"
-value(a::Ex) = israt(a) ? BigFloat(numerator(a.q)) / BigFloat(denominator(a.q)) : numval(toS(a))
 Base.:(==)(a::Ex, b::Ex) = a.q == b.q && a.rkey == b.rkey
 Base.hash(a::Ex, h::UInt) = hash(a.q, hash(a.rkey, h))
 Base.:+(a::Ex, b::Ex) = israt(a) && israt(b) ? Ex(a.q + b.q) : Ex(a.q + b.q, addS(a.r, b.r))
@@ -174,13 +173,21 @@ function polyPS(u::PS, coef, kmin::Int, Trel::Q)
         )
         k
     else
-        vv = try
-            value(v)
-        catch err
-            err isa FreeSymbol || rethrow(); nothing
+        b = refine_bounds(b -> b[1] > 0, toS(v))
+        if b === nothing || b[1] <= 0
+            acc = PS(acc.c, pmin(acc.prec, Prec(v * Q(kmin + 3))))
+            kmin + 2
+        else
+            target = constant_bounds(Trel)
+            upper_order = target === nothing ? BigFloat(Inf) : upper(target[2] / b[1])
+            if upper_order > MAX_POLY_TERMS
+                k = max(kmin, MAX_POLY_TERMS)
+                acc = PS(acc.c, pmin(acc.prec, Prec(v * Q(k + 1))))
+                k
+            else
+                max(kmin, ceil(Int, upper_order))
+            end
         end
-        vv === nothing ? (acc = PS(acc.c, pmin(acc.prec, Prec(v * Q(kmin + 3)))); kmin + 2) :
-            max(kmin, Int(ceil(BigInt, BigFloat(Trel) / vv)))
     end
     pw = onePS()
     for k in 0:K

@@ -1,7 +1,7 @@
 import SymbolicLimits: SymbolicLimits, limit
 using SymbolicUtils: @syms, BasicSymbolic
 using TermInterface: maketerm
-using SpecialFunctions: erf
+using SpecialFunctions: erf, sinint
 using Test
 
 module CustomTrig
@@ -148,4 +148,53 @@ end
     @test limit(x * (log_a + log_three - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
     @test limit(x * (2log_a - log_two - log_seven), x, Inf) == (-Inf, Set{Any}())
     @test limit(x * (log_a + log_three - exact(log, 6)), x, Inf) == (0, Set{Any}())
+end
+
+@testset "Certified constant decisions" begin
+    for (bits, k) in ((64, 60), (256, 200))
+        setprecision(BigFloat, bits) do
+            z = exact(exp, -k)
+            for (label, coefficient, expected) in (
+                    ("review reproducer", exact(log, 1 + z) / z - 1 // 2, Inf),
+                    ("opposite sign", 1 // 2 - exact(log, 1 + z) / z, -Inf),
+                )
+                @testset "$bits bits, $label" begin
+                    @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+                end
+            end
+            for (side, expected) in ((-1, 0), (1, 1))
+                @test limit(exact(floor, 1 + side * exact(log, 1 + z) + 1 / x), x, Inf) ==
+                    (expected, Set{Any}())
+            end
+        end
+    end
+
+    setprecision(BigFloat, 640) do
+        z = exact(exp, -200)
+        for (label, coefficient, expected) in (
+                ("log ratio below one", exact(log, 1 + z) / z - 1, -Inf),
+                ("log ratio above one", exact(log, 1 - z) / (-z) - 1, Inf),
+                ("nested exponential above its tangent", (exact(exp, z) - 1) / z - 1, Inf),
+                ("nested exponential below the linear increment", (1 - exact(exp, -z)) / z - 1, -Inf),
+            )
+            @testset "$label" begin
+                @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+            end
+        end
+    end
+
+    setprecision(BigFloat, 256) do
+        z = exact(exp, -200)
+        tiny = exact(exp, -100_000)
+        underflow = exact(exp, -(big(10)^20))
+        for (label, coefficient) in (
+                ("unresolved cancellation", exact(log, 1 + tiny) / tiny - 1),
+                ("exponential underflow and reciprocal overflow", exact(log, 1 + underflow) / underflow - 1 // 2),
+                ("special function without a certified enclosure", (exact(sinint, 1 + z) - exact(sinint, 1)) / z - 1 // 2),
+            )
+            @testset "$label" begin
+                @test_throws r"Cannot compute the limit: cannot resolve the sign" limit(x * coefficient, x, Inf)
+            end
+        end
+    end
 end

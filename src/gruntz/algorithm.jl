@@ -586,10 +586,7 @@ function resolve_floor(u::Sum, x::Atom)
     L isa Infinity && return subS(u, atomS(funatom(:fracpart, Sum[u])))
     r = ratconst(L)
     if r === nothing
-        v = try
-            numval(L)
-        catch err
-            err isa FreeSymbol || rethrow()
+        if surely_free(L)
             hasx || return mkfloor(u)
             throw(
                 GruntzError(
@@ -598,8 +595,17 @@ function resolve_floor(u::Sum, x::Atom)
                 )
             )
         end
-        n = round(BigInt, v)
-        csign(subS(L, constS(n))) == 0 || return constS(floor(BigInt, v))
+        b = refine_bounds(b -> floor(b[1]) == floor(b[2]) && b[1] > floor(b[1]), L)
+        b === nothing && throw(GruntzError("cannot resolve the integer boundary of floor"))
+        lo, hi = b
+        max(abs(lo), abs(hi)) < BigFloat(2)^4096 ||
+            throw(GruntzError("cannot resolve the integer boundary of floor"))
+        n = floor(BigInt, hi)
+        lo > n && return constS(n)
+        lo > n - 1 || throw(GruntzError("cannot resolve the integer boundary of floor"))
+        sg = csign(subS(L, constS(n)))
+        sg < 0 && return constS(n - 1)
+        sg > 0 && return constS(n)
         r = Q(n)
     end
     isinteger(r) || return constS(floor(r))

@@ -149,7 +149,7 @@ function find_values(cs::LimitCases, vals)
         a = single_atom(from_term(p))
         (a === nothing || a.kind !== :leaf) && throw(ArgumentError("`$p` is not a parameter"))
         c = from_term(v)
-        ratconst(c) === nothing && numval_or_nothing(baseatom(c)) === nothing &&
+        surely_free(c) &&
             throw(ArgumentError("the value of `$p` must be a number, got $v"))
         d[a.key] = c
     end
