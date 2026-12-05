@@ -38,10 +38,12 @@ of the input, even when the limit value is constant.
 Throws `ArgumentError` when no limit exists, when `side` is not `:left`, `:right`, or `:both`,
 or when a direction is incompatible with an infinite limit point. A two-sided finite limit
 throws `ArgumentError` when its one-sided values differ. Throws `DomainError` when a real
-logarithm has an eventually nonpositive argument or a real non-integer power has an eventually
-negative base on a requested approach. Throws `ErrorException` when the expression uses an
-unsupported operation or when the limit cannot be computed, for example when the parameter
-cases cannot be combined into a single generic result.
+logarithm or non-integer power is provably outside its domain arbitrarily far along the
+requested approach. A real logarithm requires a positive argument. A real non-integer
+power requires a nonnegative base, and a negative exponent requires a positive base.
+Throws `ErrorException` when the expression uses an unsupported operation or when the
+limit cannot be computed, for example when the parameter cases cannot be combined into a
+single generic result.
 
 # Examples
 
