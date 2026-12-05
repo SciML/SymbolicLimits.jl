@@ -5,27 +5,38 @@ using Test
 c = SymbolicUtils.term(identity, pi; type = Real)
 wrapped(op, a, b) = SymbolicUtils.term(op, a, b; type = Real)
 
+# Older SymbolicUtils releases fold `pi * x` into a Float64 coefficient, which takes the
+# generic path and may report the trivial assumption `true`.
+plain_cases = (
+    (pi * x, Inf, Inf),
+    (pi * x, -Inf, -Inf),
+    (x * pi, Inf, Inf),
+    (x + pi, Inf, Inf),
+    (x + pi, -Inf, -Inf),
+    (MathConstants.e * x, Inf, Inf),
+    (MathConstants.e * x, -Inf, -Inf),
+)
+wrapped_cases = (
+    (wrapped(*, x, c), Inf, Inf),
+    (wrapped(*, x, c), -Inf, -Inf),
+    (wrapped(+, x, c), -Inf, -Inf),
+    (wrapped(/, x, c), Inf, Inf),
+    (wrapped(/, x, c), -Inf, -Inf),
+    (wrapped(/, c, x), Inf, 0.0),
+    (wrapped(/, c, x), -Inf, -0.0),
+)
+only_trivial(assumptions) = all(a -> a === true, assumptions)
+
 @testset "irrational constants at infinity" begin
-    for (expr, point, expected) in (
-            (pi * x, Inf, Inf),
-            (pi * x, -Inf, -Inf),
-            (x * pi, Inf, Inf),
-            (x + pi, Inf, Inf),
-            (x + pi, -Inf, -Inf),
-            (MathConstants.e * x, Inf, Inf),
-            (MathConstants.e * x, -Inf, -Inf),
-            (wrapped(*, x, c), Inf, Inf),
-            (wrapped(*, x, c), -Inf, -Inf),
-            (wrapped(+, x, c), -Inf, -Inf),
-            (wrapped(/, x, c), Inf, Inf),
-            (wrapped(/, x, c), -Inf, -Inf),
-            (wrapped(/, c, x), Inf, 0.0),
-            (wrapped(/, c, x), -Inf, -0.0),
-        )
-        @testset "$expr at $point" begin
-            @test isequal(limit(expr, x, point), (expected, Set{Any}()))
-            side = point > 0 ? :left : :right
-            @test isequal(limit(expr, x, point, side), (expected, Set{Any}()))
+    for (cases, assumptions_ok) in ((plain_cases, only_trivial), (wrapped_cases, isempty))
+        for (expr, point, expected) in cases
+            @testset "$expr at $point" begin
+                side = point > 0 ? :left : :right
+                for (value, assumptions) in (limit(expr, x, point), limit(expr, x, point, side))
+                    @test isequal(value, expected)
+                    @test assumptions_ok(assumptions)
+                end
+            end
         end
     end
     @test isequal(limit(c, x, Inf), (pi, Set{Any}()))
