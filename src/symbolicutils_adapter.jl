@@ -104,7 +104,13 @@ end
 
 function _approach_sign(a, xa, approach)
     substituted = Gruntz.subs_atoms(a, atom -> atom == xa ? approach : nothing)
-    return Gruntz.sgn(Gruntz.resolve_piecewise(substituted, xa), xa)
+    resolved = Gruntz.resolve_piecewise(substituted, xa)
+    return try
+        Gruntz.sgn(resolved, xa)
+    catch err
+        (err isa Gruntz.GruntzError && err.kind === :fail && err.msg == Gruntz.OSC_MSG) || rethrow()
+        Gruntz.oscillatory_domain_sign(resolved, xa)
+    end
 end
 
 function _nonnegative_exponent(exponent, xa, approach)

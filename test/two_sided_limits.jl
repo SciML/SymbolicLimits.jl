@@ -90,6 +90,61 @@ v = 1 / (1 + u^2)
     end
 end
 
+@testset "Real domains of oscillating arguments" begin
+    raw = SymbolicUtils.term
+    log_roundtrip(g) = raw(exp, raw(log, g))
+    root(g) = raw(sqrt, g)
+    power(g) = raw(^, g, 3 // 2)
+    inverse_power(g) = raw(^, g, -3 // 2)
+    s, t = sin(u), sin(1 / u)
+    nonnegative_a = Set([raw(>=, a, 0; type = Bool)])
+    positive_a = Set([raw(>, a, 0; type = Bool)])
+    @testset "$name" for (name, expr, point, side, expected) in (
+            ("positive log", log_roundtrip(2 + s) / u, Inf, :left, 0),
+            ("positive square root", root(2 + s) * exp(-u), Inf, :left, 0),
+            ("positive inverse power", inverse_power(2 + s) / u, -Inf, :right, 0),
+            ("finite right log", u * log_roundtrip(2 + t), 0, :right, 0),
+            ("finite left square root", u * root(2 + t), 0, :left, 0),
+            ("finite two-sided power", u * inverse_power(2 + t), 0, :both, 0),
+            ("negative log", log_roundtrip(-2 + s) / u, Inf, :left, DomainError),
+            ("negative square root", u * root(-2 + t), 0, :left, DomainError),
+            ("negative power", power(-2 + s) / u, -Inf, :right, DomainError),
+            ("sign-changing log", log_roundtrip(s) / u, Inf, :left, DomainError),
+            ("sign-changing square root", u * root(t), 0, :right, DomainError),
+            ("sign-changing power", u * power(t), 0, :left, DomainError),
+            ("nested positive log", log_roundtrip(raw(log, 4 + s)) / u, Inf, :left, 0),
+            ("nested negative log", log_roundtrip(raw(log, (2 + s) / 4)) / u, Inf, :left, DomainError),
+            ("dominant scale", log_roundtrip(u + s) / u, Inf, :left, 1),
+            ("positive vanishing scale", log_roundtrip((2 + s) / u), Inf, :left, 0),
+            ("negative vanishing scale", log_roundtrip((-2 + s) / u), Inf, :left, DomainError),
+            ("log with parameter scale", log_roundtrip(a * (2 + s)) / u, Inf, :left, (0, positive_a)),
+            ("square root with parameter scale", root(a * (2 + s)) / u, Inf, :left, (0, nonnegative_a)),
+            ("power with parameter scale", power(a * (2 + s)) / u, Inf, :left, (0, nonnegative_a)),
+            ("log with parameter shift", log_roundtrip(a + u), 0, :right, (a, nonnegative_a)),
+            ("log with parameter phase", log_roundtrip(1 + sin(a * u)) / u, Inf, :left, (0, Set([raw(==, a, 0; type = Bool)]))),
+            ("right side in domain", u^2 * log_roundtrip((2 + t) / u), 0, :right, 0),
+            ("left side outside domain", u^2 * log_roundtrip((2 + t) / u), 0, :left, DomainError),
+            ("square root with zeros", root(1 + s) / u, Inf, :left, 0),
+            ("power with zeros", power(1 + s) / u, Inf, :left, 0),
+            ("log with zeros", log_roundtrip(1 + s) / u, Inf, :left, DomainError),
+            ("inverse power with zeros", inverse_power(1 + s) / u, Inf, :left, DomainError),
+            ("nonpositive log with zeros", log_roundtrip(-abs(s)) / u, Inf, :left, DomainError),
+            ("positive vanishing lower bound", log_roundtrip(1 + s + 1 / u) / u, Inf, :left, 0),
+            ("square root of an oscillating square", root(s^2) / u, Inf, :left, 0),
+            ("same-phase sine and cosine", log_roundtrip(3 // 2 + s + cos(u)) / u, Inf, :left, 0),
+            ("cancelling trigonometric terms", log_roundtrip(1 + sin(u + 1 / u) - s) / u, Inf, :left, 0),
+            ("cancelling root terms", log_roundtrip(2 / u + u - root(u^2 + s)) / u, Inf, :left, 0),
+            ("oscillating result", raw(log, 2 + s), Inf, :left, ArgumentError),
+        )
+        if expected isa Type
+            @test_throws expected limit(expr, u, point, side)
+        else
+            result = expected isa Tuple ? expected : (expected, Set{Any}())
+            @test limit(expr, u, point, side) == result
+        end
+    end
+end
+
 @testset "Real domains through rewrites" begin
     raw(op, args...) = any(arg -> arg isa BasicSymbolic, args) ? SymbolicUtils.term(op, args...) : op(args...)
     real_log(z) = z isa Real && z <= 0 ? throw(DomainError(z)) : raw(log, z)
