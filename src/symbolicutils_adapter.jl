@@ -29,27 +29,95 @@ function _supported_operation(op)
         (isdefined(SpecialFunctions, name) && getfield(SpecialFunctions, name) === op)
 end
 
-function _check_supported(t, forbidden = nothing)
+function _check_supported(t, forbidden = nothing, domains = nothing)
     t isa Union{Integer, Rational, AbstractFloat, AbstractIrrational, Complex} && isfinite(t) ||
         throw(ArgumentError("Unsupported limit point or constant: $t"))
     return nothing
 end
 
-function _check_supported(t::BasicSymbolic, forbidden = nothing)
+function _check_supported(t::BasicSymbolic, forbidden = nothing, domains = nothing)
     if issym(t)
         isequal(t, forbidden) && throw(ArgumentError("The limit point must not contain the limit variable"))
-        T = symtype(t)
-        T === Number || T <: Real || error("Unsupported symbol type: $t::$T")
+        _real_type(t) || error("Unsupported symbol type: $t::$(symtype(t))")
     elseif isconstant(t)
         _check_supported(unwrap_const(t))
     elseif iscall(t)
         op = operation(t)
         _supported_operation(op) || error("Unsupported operation: $op from $(parentmodule(op))")
-        foreach(arg -> _check_supported(arg, forbidden), arguments(t))
+        args = arguments(t)
+        foreach(arg -> _check_supported(arg, forbidden, domains), args)
+        # Inspect the input tree before Gruntz can cancel or introduce these operations.
+        if domains !== nothing
+            if op === log || op === sqrt
+                for arg in args
+                    _real_type(arg) && push!(domains, (arg, op === log))
+                end
+            elseif op === (^) && length(args) == 2
+                base, exponent = args
+                if _real_type(base) && _real_type(exponent) && !_integer_exponent(exponent)
+                    push!(domains, (base, false))
+                end
+            end
+        end
     else
         error("Unsupported expression: $t")
     end
     return nothing
+end
+
+_real_type(t) = (T = symtype(t); T === Number || T <: Real)
+
+function _integer_exponent(t)
+    value = unwrap_const(t)
+    value isa Real && return isinteger(value)
+    symtype(t) <: Integer && return true
+    return iscall(t) && operation(t) in (floor, ceil, trunc, round)
+end
+
+_unresolved_domain(err) = err isa Union{Gruntz.NeedSign, Gruntz.GruntzError, Gruntz.NeedMorePrecision}
+
+function _check_real_domains(domains, var, point, dir)
+    isempty(domains) && return nothing
+    length(domains) > 1 && unique!(first, domains)
+    xa = Gruntz.leafatom(var)
+    x = Gruntz.atomS(xa)
+    Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), true, xa) do
+        inf = Gruntz.infdir(point)
+        approaches = if inf != 0
+            (inf > 0 ? x : Gruntz.negS(x),)
+        else
+            p = try
+                Gruntz.from_term(point)
+            catch err
+                _unresolved_domain(err) || rethrow()
+                return
+            end
+            step = Gruntz.powS(x, Gruntz.Q(-1))
+            dir === :+ ? (Gruntz.addS(p, step),) :
+                dir === :- ? (Gruntz.subS(p, step),) :
+                (Gruntz.addS(p, step), Gruntz.subS(p, step))
+        end
+        for (arg, islog) in domains, approach in approaches
+            _eventually_negative(arg, xa, approach) || continue
+            name = islog ? "Real logarithm" : "Real power"
+            throw(DomainError(arg, "$name has an eventually negative $(islog ? "argument" : "base")"))
+        end
+    end
+    return nothing
+end
+
+function _eventually_negative(arg, xa, approach)
+    return try
+        a = with(() -> Gruntz.from_term(arg), Gruntz.DEFER_DOMAIN => true)
+        sign = Gruntz.structural_sign(a)
+        sign === nothing || return sign < 0
+        a = Gruntz.subs_atoms(a, atom -> atom == xa ? approach : nothing)
+        Gruntz.sgn(Gruntz.resolve_piecewise(a, xa), xa) < 0
+    catch err
+        # An undecided sign leaves the domain to Gruntz's parameter cases.
+        _unresolved_domain(err) || rethrow()
+        false
+    end
 end
 
 _contains(t, var) = t isa BasicSymbolic &&
@@ -70,18 +138,21 @@ _assumption(c::Gruntz.CaseCondition) = SymbolicUtils.term(_RELATIONS[c.rel], c.l
 function _gruntz_limit(expr, var, h, side)
     issym(var) || throw(ArgumentError("The limit variable must be a symbol"))
     point = unwrap_const(h)
-    infinite = point isa AbstractFloat && isinf(point)
+    infinite = point isa Real && isinf(point)
     if infinite
         allowed = signbit(point) ? :right : :left
         side ∈ (allowed, _AUTO) || throw(ArgumentError("Cannot take limit on the $side side of $point"))
+        point = signbit(point) ? -Inf : Inf
     end
     _check_supported(var)
     infinite || _check_supported(point, var)
     _contains(expr, var) || return unwrap_const(expr), Set{Any}()
-    _check_supported(expr)
+    domains = Tuple{BasicSymbolic, Bool}[]
+    _check_supported(expr, nothing, domains)
     dir = side === :left ? :- : side === :right ? :+ : :both
     symbols = Dict{BasicSymbolic, Int}()
     return with(_GRUNTZ_SYMBOLS => symbols) do
+        _check_real_domains(domains, var, point, dir)
         value, assumptions = if _has_parameter(expr, var) || _has_parameter(point, var)
             _parametric_limit(expr, var, point, dir)
         else

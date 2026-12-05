@@ -34,8 +34,12 @@ v = 1 / (1 + u^2)
     numeric_value(value) = SymbolicUtils.unwrap_const(simplify(value))
     @test numeric_value(substitute(limit(exp(log(1 + a^2 + u)), u, 0, :right)[1], Dict(a => 2))) ≈ 5
 
+    @test_throws DomainError limit(exp(log(-u^2)), u, Inf, :left)
+    @test_throws DomainError limit(exp(log(-u^2)), u, 0, :right)
+    @test limit(exp(log(u^2)), u, Inf, :left) == (Inf, Set{Any}())
+
     g = (1 + u)^2 - 1
-    @test limit(exp(log(g)), u, 0, :left) == (0, Set{Any}())
+    @test_throws DomainError limit(exp(log(g)), u, 0, :left)
     @test limit(exp(log(g / u)), u, 0, :right) == (2, Set{Any}())
 
     @testset "Factored polynomials" begin
@@ -55,7 +59,7 @@ v = 1 / (1 + u^2)
             @test limit(exp(log(reciprocal)), u, Inf) == (copysign(0.0, 1 // coefficient), Set{Any}())
         end
         g = SymbolicUtils.term(^, -60_000 * u, 5)
-        @test limit(exp(log(g)), u, Inf) == (-Inf, Set{Any}())
+        @test_throws DomainError limit(exp(log(g)), u, Inf)
     end
 
     @testset "Parameter specialization" begin
