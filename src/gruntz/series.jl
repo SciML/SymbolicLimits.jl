@@ -179,7 +179,7 @@ function polyPS(u::PS, coef, kmin::Int, Trel::Q)
             kmin + 2
         else
             target = constant_bounds(Trel)
-            upper_order = target === nothing ? BigFloat(Inf) : upper(target[2] / b[1])
+            upper_order = target === nothing ? BigFloat(Inf) : upper(bound_div(target[2], b[1]))
             if upper_order > MAX_POLY_TERMS
                 k = max(kmin, MAX_POLY_TERMS)
                 acc = PS(acc.c, pmin(acc.prec, Prec(v * Q(k + 1))))

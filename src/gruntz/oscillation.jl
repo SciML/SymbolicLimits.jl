@@ -264,7 +264,7 @@ function rate_exp(R::OscRater, u::Sum)
     r.iv !== nothing && r.iv.cplx && oscfail()
     a, b = r.iv === nothing ? (1.0, 1.0) : (r.iv.lo, r.iv.hi)
     lb, ub = scale_bounds(oscillation_constant(L), a, b)
-    lo, hi = float_bounds((lower(exp(lb)), upper(exp(ub))))
+    lo, hi = float_bounds((lower(bound_exp(lb)), upper(bound_exp(ub))))
     return Rated(mkexp(U0), widen(lo, hi, r.iv === nothing || r.iv.exact))
 end
 
@@ -280,7 +280,8 @@ function rate_log(R::OscRater, u::Sum)
         numzero(L, R.x) && oscfail()
         return Rated(lP, nothing)
     end
-    logs = (lower(log(BigFloat(iv.lo; precision = 53))), upper(log(BigFloat(iv.hi; precision = 53))))
+    lo, hi = big_bounds(iv.lo, iv.hi)
+    logs = (lower(bound_log(lo)), upper(bound_log(hi)))
     b = add_bounds(oscillation_constant(L), logs)
     b === nothing && oscfail()
     lo, hi = float_bounds(b)

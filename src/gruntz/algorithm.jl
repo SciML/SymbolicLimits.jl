@@ -600,10 +600,13 @@ function resolve_floor(u::Sum, x::Atom)
                 )
             )
         end
-        b = refine_bounds(b -> floor(b[1]) == floor(b[2]) && b[1] > floor(b[1]), L)
+        b = refine_bounds(L) do (lo, hi)
+            n = bound_floor(lo)
+            return n == bound_floor(hi) && lo > n
+        end
         b === nothing && throw(GruntzError("cannot resolve the integer boundary of floor"))
         lo, hi = b
-        max(abs(lo), abs(hi)) < BigFloat(2)^4096 ||
+        max(bound_abs(lo), bound_abs(hi)) < big(2)^4096 ||
             throw(GruntzError("cannot resolve the integer boundary of floor"))
         n = floor(BigInt, hi)
         lo > n && return constS(n)
