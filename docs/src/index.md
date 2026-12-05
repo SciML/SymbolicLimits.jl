@@ -36,10 +36,12 @@ cos(a)
 
 Expressions may combine rational operations, powers with any real exponent, `exp`,
 `log`, trigonometric and hyperbolic functions and their inverses, `abs`, `sign`, `erf`
-and related special functions. The limit point is `Inf`, `-Inf`, a finite number, or a
-symbolic expression that does not contain the limit variable. The limit variable and the
-other symbols are treated as real. Fractional powers and logarithms use the principal
-complex branch, so the left-hand limit of `sqrt(x)` at zero is zero.
+and related special functions. The limit point is an infinity (including `1//0` and
+`-1//0`), a finite number, or a symbolic expression that does not contain the limit
+variable. The limit variable and the other symbols are treated as real. If the argument
+of a real logarithm or the base of a real non-integer power is eventually negative on a
+requested approach, `limit` throws a `DomainError`. For example, `sqrt(x)` has a right-hand
+limit of zero at zero and raises `DomainError` from the left.
 
 ## Assumptions
 
@@ -54,11 +56,29 @@ julia> @syms x::Real a::Real b::Real;
 
 julia> limit(sin(a * x) / sin(b * x), x, 0)
 (a / b, Set(Any[b != 0]))
+
+julia> limit(a * x, x, Inf)
+(copysign(Inf, sign(a)), Set(Any[a != 0]))
 ```
 
-When the limit depends on the sign of a parameter, as for `a * x` at `Inf`, `limit`
-throws an error that lists the cases. Substitute a value or an expression of known sign
-for the parameter to compute one of them.
+When the parameter cases cannot be combined into a single generic result, as for
+`exp(a * x) / exp(x)` at `Inf`, `limit` throws an error that lists the cases.
+Substitute a value or an expression of known sign for the parameter to compute one
+of them.
+
+```jldoctest
+julia> using SymbolicLimits, SymbolicUtils
+
+julia> @syms x::Real a::Real;
+
+julia> limit(exp(a * x) / exp(x), x, Inf)
+ERROR: Cannot compute the limit: it depends on the parameters as follows
+LimitCases with 3 cases:
+  a < 1  =>  0
+  a == 1  =>  1
+  a > 1  =>  Inf
+[...]
+```
 
 Zero equivalence of exp-log expressions is undecidable. Exact zeros are decided
 symbolically, and some signs of constants are estimated numerically. When a required

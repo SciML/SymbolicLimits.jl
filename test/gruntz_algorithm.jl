@@ -39,6 +39,16 @@ end
     @test isequal(limit(atan(x), x, Inf)[1], (1 // 2) * pi_term)
 end
 
+@testset "Exact infinite limit points" begin
+    for (point, side, opposite, value) in ((1 // 0, :left, :right, Inf), (-1 // 0, :right, :left, -Inf))
+        @test limit(x, x, point, side) == (value, Set{Any}())
+        @test limit(x, x, point) == (value, Set{Any}())
+        @test_throws ArgumentError limit(x, x, point, opposite)
+        @test_throws ArgumentError limit(x, x, point, :both)
+    end
+    @test limit(2x, x, 1 // 3, :both) == (2 // 3, Set{Any}())
+end
+
 @testset "Growth and Gruntz thesis examples" begin
     @test limit(sqrt(x^2 + x) - x, x, Inf)[1] == 1 // 2  # rationalize the numerator
     @test limit(log(x)^10 / x^(1 // 10), x, Inf)[1] == 0
@@ -92,6 +102,17 @@ end
         @test isempty(assumptions)
         @test Float64(power) == 2.0^p
     end
+end
+
+@testset "Real logarithm and power domains" begin
+    @test_throws DomainError limit(log(x), x, 0, :left)
+    @test_throws DomainError limit(sqrt(x), x, 0, :left)
+    @test_throws DomainError limit(sqrt(x), x, 0, :both)
+    @test_throws DomainError limit(abs(sqrt(x)), x, 0, :left)
+    @test_throws DomainError limit((-x^2)^(3 // 2), x, 0, :right)
+    @test limit(sqrt(-x), x, 0, :left) == (0, Set{Any}())
+    @test limit(sqrt(log(x)^2), x, 0, :right) == (Inf, Set{Any}())
+    @test limit((-x)^2, x, Inf) == (Inf, Set{Any}())
 end
 
 @testset "Small symbolic coefficients" begin

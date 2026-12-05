@@ -19,8 +19,8 @@ Compute the symbolic limit of `expr` as `var` approaches `h` with Gruntz's algor
 
   - `expr`: A scalar `SymbolicUtils.BasicSymbolic` expression, or a scalar value.
   - `var`: The symbolic variable that approaches `h`.
-  - `h`: The limit point: `Inf`, `-Inf`, a finite number, or a symbolic expression that does
-    not contain `var`.
+  - `h`: The limit point: an infinity (including `1//0` and `-1//0`), a finite number,
+    or a symbolic expression that does not contain `var`.
   - `side::Symbol`: The optional direction of approach. Use `:left`, `:right`, or `:both`.
     When omitted, the function computes a two-sided finite limit and uses the only meaningful
     direction for `Inf` and `-Inf`.
@@ -37,9 +37,11 @@ whose value does not depend on the parameters, have an empty assumption set.
 
 Throws `ArgumentError` when no limit exists, when `side` is not `:left`, `:right`, or `:both`,
 or when a direction is incompatible with an infinite limit point. A two-sided finite limit
-throws `ArgumentError` when its one-sided values differ. Throws `ErrorException` when the
-expression uses an unsupported operation, or when the limit cannot be computed, for example
-because it depends on the sign of a parameter.
+throws `ArgumentError` when its one-sided values differ. Throws `DomainError` when a real
+logarithm has an eventually negative argument or a real non-integer power has an eventually
+negative base on a requested approach. Throws `ErrorException` when the expression uses an
+unsupported operation or when the limit cannot be computed, for example when the parameter
+cases cannot be combined into a single generic result.
 
 # Examples
 
@@ -63,6 +65,9 @@ cos(a)
 
 julia> limit(sin(a * x) / sin(b * x), x, 0)
 (a / b, Set(Any[b != 0]))
+
+julia> limit(a * x, x, Inf)
+(copysign(Inf, sign(a)), Set(Any[a != 0]))
 ```
 """
 function limit end
