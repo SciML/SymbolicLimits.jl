@@ -217,12 +217,16 @@ function gruntz_cases(
         signs = ()
     )
     xa = leafatom(x)
+    return _gruntz_cases(() -> limit_value(f, xa, x0, dir), f, x, xa; build, lift, signs)
+end
+
+function _gruntz_cases(run, f, x, xa; build = nothing, lift = nothing, signs = ())
     ctx, sub = signs_context(signs, xa)
     bd = Builder(
         build === nothing ? auto_build(f, x) : build,
         lift === nothing ? auto_lift(f, x) : lift, input_ops(f)
     )
-    tree = solve_cases(() -> limit_value(f, xa, x0, dir), ctx, sub, xa, 0, Ref(0))
+    tree = solve_cases(run, ctx, sub, xa, 0, Ref(0))
     merged = with_context(() -> merge_cases(flatten_cases(tree, Tuple{Sum, Symbol}[], [])), ctx, sub, false, xa)
     cases = with_context(ctx, sub, false, xa) do
         [

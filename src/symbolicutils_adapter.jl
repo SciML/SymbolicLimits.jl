@@ -2,6 +2,8 @@ using ScopedValues: ScopedValue, with
 import SpecialFunctions
 
 const _GRUNTZ_SYMBOLS = ScopedValue{Dict{BasicSymbolic, Int}}()
+# A missing exponent denotes a logarithm argument.
+const _RealDomain = Tuple{BasicSymbolic, Union{Nothing, Rational{Int}, BasicSymbolic}}
 
 isconstant(t::BasicSymbolic) = !issym(t) && !iscall(t)
 
@@ -43,14 +45,16 @@ function _check_supported(t::BasicSymbolic, forbidden = nothing, domains = nothi
         foreach(arg -> _check_supported(arg, forbidden, domains), args)
         # Inspect the input tree before Gruntz can cancel or introduce these operations.
         if domains !== nothing
-            if op === log || op === sqrt
+            if op === log
                 for arg in args
-                    _real_type(arg) && push!(domains, (arg, op === log))
+                    _real_type(arg) && push!(domains, (arg, nothing))
                 end
+            elseif op === sqrt && length(args) == 1 && _real_type(only(args))
+                push!(domains, (only(args), 1 // 2))
             elseif op === (^) && length(args) == 2
                 base, exponent = args
                 if _real_type(base) && _real_type(exponent) && !_integer_exponent(exponent)
-                    push!(domains, (base, false))
+                    push!(domains, (base, exponent))
                 end
             end
         end
@@ -69,50 +73,45 @@ function _integer_exponent(t)
     return iscall(t) && operation(t) in (floor, ceil, trunc, round)
 end
 
-_unresolved_domain(err) = err isa Union{Gruntz.NeedSign, Gruntz.GruntzError, Gruntz.NeedMorePrecision}
-
-function _check_real_domains(domains, var, point, dir)
+function _check_real_domains(domains, xa, point, dir; iscase = false)
     isempty(domains) && return nothing
-    length(domains) > 1 && unique!(first, domains)
-    xa = Gruntz.leafatom(var)
     x = Gruntz.atomS(xa)
-    Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), true, xa) do
-        inf = Gruntz.infdir(point)
-        approaches = if inf != 0
-            (inf > 0 ? x : Gruntz.negS(x),)
-        else
-            p = try
-                Gruntz.from_term(point)
-            catch err
-                _unresolved_domain(err) || rethrow()
-                return
-            end
-            step = Gruntz.powS(x, Gruntz.Q(-1))
-            dir === :+ ? (Gruntz.addS(p, step),) :
-                dir === :- ? (Gruntz.subS(p, step),) :
-                (Gruntz.addS(p, step), Gruntz.subS(p, step))
-        end
-        for (arg, islog) in domains, approach in approaches
-            _eventually_negative(arg, xa, approach) || continue
-            name = islog ? "Real logarithm" : "Real power"
-            throw(DomainError(arg, "$name has an eventually negative $(islog ? "argument" : "base")"))
+    inf = Gruntz.infdir(point)
+    approaches = if inf != 0
+        (inf > 0 ? x : Gruntz.negS(x),)
+    else
+        p = Gruntz.from_term(point)
+        step = Gruntz.powS(x, Gruntz.Q(-1))
+        dir === :+ ? (Gruntz.addS(p, step),) :
+            dir === :- ? (Gruntz.subS(p, step),) :
+            (Gruntz.addS(p, step), Gruntz.subS(p, step))
+    end
+    for (arg, exponent) in domains
+        a = with(() -> Gruntz.from_term(arg), Gruntz.DEFER_DOMAIN => true)
+        sign = Gruntz.structural_sign(a)
+        for approach in approaches
+            s = sign === nothing ? _approach_sign(a, xa, approach) : sign
+            s > 0 && continue
+            s == 0 && exponent !== nothing && _nonnegative_exponent(exponent, xa, approach) && continue
+            msg = exponent === nothing ? "Expected an eventually positive real logarithm argument" :
+                "Real non-integer power is undefined along the approach"
+            iscase && throw(Gruntz.GruntzError("$msg: $arg", :domain))
+            throw(DomainError(arg, msg))
         end
     end
     return nothing
 end
 
-function _eventually_negative(arg, xa, approach)
-    return try
-        a = with(() -> Gruntz.from_term(arg), Gruntz.DEFER_DOMAIN => true)
-        sign = Gruntz.structural_sign(a)
-        sign === nothing || return sign < 0
-        a = Gruntz.subs_atoms(a, atom -> atom == xa ? approach : nothing)
-        Gruntz.sgn(Gruntz.resolve_piecewise(a, xa), xa) < 0
-    catch err
-        # An undecided sign leaves the domain to Gruntz's parameter cases.
-        _unresolved_domain(err) || rethrow()
-        false
-    end
+function _approach_sign(a, xa, approach)
+    substituted = Gruntz.subs_atoms(a, atom -> atom == xa ? approach : nothing)
+    return Gruntz.sgn(Gruntz.resolve_piecewise(substituted, xa), xa)
+end
+
+function _nonnegative_exponent(exponent, xa, approach)
+    value = unwrap_const(exponent)
+    value isa Real && return value >= 0
+    e = with(() -> Gruntz.from_term(exponent), Gruntz.DEFER_DOMAIN => true)
+    return _approach_sign(e, xa, approach) >= 0
 end
 
 _contains(t, var) = t isa BasicSymbolic &&
@@ -142,25 +141,31 @@ function _gruntz_limit(expr, var, h, side)
     _check_supported(var)
     infinite || _check_supported(point, var)
     _contains(expr, var) || return unwrap_const(expr), Set{Any}()
-    domains = Tuple{BasicSymbolic, Bool}[]
+    domains = _RealDomain[]
     _check_supported(expr, nothing, domains)
+    length(domains) > 1 && unique!(domains)
     dir = side === :left ? :- : side === :right ? :+ : :both
     symbols = Dict{BasicSymbolic, Int}()
     return with(_GRUNTZ_SYMBOLS => symbols) do
-        _check_real_domains(domains, var, point, dir)
         value, assumptions = if _has_parameter(expr, var) || _has_parameter(point, var)
-            _parametric_limit(expr, var, point, dir)
+            _parametric_limit(expr, var, point, dir, domains)
         else
             value = try
+                if !isempty(domains)
+                    xa = Gruntz.leafatom(var)
+                    Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), true, xa) do
+                        _check_real_domains(domains, xa, point, dir)
+                    end
+                end
                 Gruntz.gruntz_limit(expr, var, point; dir)
             catch err
                 err isa Gruntz.GruntzError || rethrow()
                 throw(_limit_error(err))
             end
+            if value isa Number && iszero(value) && !infinite && _nonzero_at_point(expr, Gruntz.leafatom(var), point)
+                error("Cannot compute the limit: the expression is nonzero at the limit point")
+            end
             value, Set{Any}()
-        end
-        if value isa Number && iszero(value) && !infinite && _nonzero_at_point(expr, var, point)
-            error("Cannot compute the limit: the expression is nonzero at the limit point")
         end
         return value, assumptions
     end
@@ -169,14 +174,26 @@ end
 # The limit for generic parameter values, with the conditions of its case as the
 # assumptions: the only case of `gruntz_cases` where the expression is defined, or else
 # the one case whose conditions only exclude exceptional values.
-function _parametric_limit(expr, var, point, dir)
+function _parametric_limit(expr, var, point, dir, domains)
+    finite = Gruntz.infdir(point) == 0
     cases = try
-        Gruntz.gruntz_cases(expr, var, point; dir)
+        xa = Gruntz.leafatom(var)
+        Gruntz._gruntz_cases(expr, var, xa) do
+            _check_real_domains(domains, xa, point, dir; iscase = true)
+            value = Gruntz.limit_value(expr, xa, point, dir)
+            if finite && value isa Gruntz.Sum && iszero(value) && _nonzero_at_point(expr, xa, point)
+                throw(Gruntz.GruntzError("the expression is nonzero at the limit point"))
+            end
+            value
+        end
     catch err
         err isa Gruntz.GruntzError || rethrow()
         throw(_limit_error(err))
     end
-    generic = findall(case -> case.second !== :undefined, cases.cases)
+    generic = findall(case -> case.second !== :undefined && case.second !== :domain, cases.cases)
+    if isempty(generic) && any(case -> case.second === :domain, cases.cases)
+        throw(DomainError(expr, "A real logarithm or power is undefined on the requested approach"))
+    end
     if length(generic) > 1
         filter!(i -> all(c -> c.rel === :!=, cases.cases[i].first), generic)
     end
@@ -217,10 +234,10 @@ function _discontinuous_call(expr)
 end
 
 # Check a zero limit against symbolic substitution at a finite point when defined.
-function _nonzero_at_point(expr, var, point)
+function _nonzero_at_point(expr, xa, point)
     _discontinuous_call(expr) && return false
-    xa = Gruntz.leafatom(var)
-    return Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), false, xa) do
+    ctx = Gruntz.CONTEXT[]
+    return Gruntz.with_context(ctx.conds, ctx.subst, false, xa) do
         try
             p = Gruntz.from_term(point)
             e = with(() -> Gruntz.from_term(expr), Gruntz.DEFER_DOMAIN => true)

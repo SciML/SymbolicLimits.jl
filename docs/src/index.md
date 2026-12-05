@@ -38,16 +38,19 @@ Expressions may combine rational operations, powers with any real exponent, `exp
 `log`, trigonometric and hyperbolic functions and their inverses, `abs`, `sign`, `erf`
 and related special functions. The limit point is an infinity (including `1//0` and
 `-1//0`), a finite number, or a symbolic expression that does not contain the limit
-variable. The limit variable and the other symbols are treated as real. If the argument
-of a real logarithm or the base of a real non-integer power is eventually negative on a
-requested approach, `limit` throws a `DomainError`. For example, `sqrt(x)` has a right-hand
-limit of zero at zero and raises `DomainError` from the left.
+variable. The limit variable and the other symbols are treated as real. A real logarithm
+requires an eventually positive argument, and a real non-integer power requires an
+eventually nonnegative base, with a positive base required for a negative exponent. For example,
+`sqrt(x)` has a right-hand limit of zero at zero and raises `DomainError` from the left.
+Domain checks apply to operations present in the input expression. To preserve a nested
+operation that would be simplified during construction, use `SymbolicUtils.term`, as in
+`term(^, term(^, a + x, 1//2), 2)`.
 
 ## Assumptions
 
 `limit` returns `(value, assumptions)`. The returned result is correct if the assumptions
-all hold. The assumptions are conditions on the free parameters that exclude
-exceptional values:
+all hold. The assumptions are conditions on the free parameters that can restrict both
+the value and the real domain of the input along the requested approach:
 
 ```jldoctest
 julia> using SymbolicLimits, SymbolicUtils
@@ -59,7 +62,13 @@ julia> limit(sin(a * x) / sin(b * x), x, 0)
 
 julia> limit(a * x, x, Inf)
 (copysign(Inf, sign(a)), Set(Any[a != 0]))
+
+julia> limit(exp(log(a + x)), x, 0, :right)
+(a, Set(Any[a >= 0]))
 ```
+
+When `a = 0`, `a + x` is positive throughout the right-hand approach, so the
+assumption includes zero. At negative `a`, the specialized call raises `DomainError`.
 
 When the parameter cases cannot be combined into a single generic result, as for
 `exp(a * x) / exp(x)` at `Inf`, `limit` throws an error that lists the cases.

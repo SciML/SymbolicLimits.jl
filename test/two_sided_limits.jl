@@ -1,4 +1,5 @@
 using SymbolicLimits, SymbolicUtils
+using SymbolicUtils: BasicSymbolic
 using Test
 
 @syms x
@@ -65,13 +66,13 @@ v = 1 / (1 + u^2)
     @testset "Parameter specialization" begin
         positive = ((1 + a^2 * u)^2 - 1 + u^2) / ((1 + 2a^2 * u)^2 - 1 + u^2)
         sign_dependent = ((1 + a^2 * u)^2 - 1 - u^2) / (1 - (1 + a^2 * u)^2 - u^2)
-        for (g, generic) in ((positive, 1 // 2), (sign_dependent, -1))
+        for g in (positive, sign_dependent)
             expr = exp(log(g))
             @test numeric_value(limit(substitute(expr, Dict(a => 0)), u, 0, :right)[1]) ≈ 1
-            value, assumptions = limit(expr, u, 0, :right)
-            @test value == generic
-            @test string.(collect(assumptions)) == ["a != 0"]
         end
+        @test limit(exp(log(positive)), u, 0, :right) == (1 // 2, Set([SymbolicUtils.term(!=, a, 0; type = Bool)]))
+        @test limit(exp(log(sign_dependent)), u, 0, :right) == (1, Set([SymbolicUtils.term(==, a, 0; type = Bool)]))
+        @test_throws DomainError limit(substitute(exp(log(sign_dependent)), Dict(a => -1)), u, 0, :right)
     end
 
     @testset "Independent argument" begin
@@ -86,5 +87,51 @@ v = 1 / (1 + u^2)
             @test limit(exp(log(x^2)), x, 0, side)[1] == 0
         end
         @test limit(exp(log(u^Int8(2))), u, 0, :right)[1] == 0
+    end
+end
+
+@testset "Real domains through rewrites" begin
+    raw(op, args...) = any(arg -> arg isa BasicSymbolic, args) ? SymbolicUtils.term(op, args...) : op(args...)
+    real_log(z) = z isa Real && z <= 0 ? throw(DomainError(z)) : raw(log, z)
+    inverse_root(z) = z isa Real && z <= 0 ? throw(DomainError(z)) : raw(^, z, -1 // 2)
+    function evaluate_at(value, sample)
+        isequal(value, a) && return sample
+        iscall(value) && return operation(value)(map(arg -> evaluate_at(arg, sample), arguments(value))...)
+        return unwrap_const(value)
+    end
+
+    @testset "$name" for (name, expr, side, valid) in (
+            ("exp(log)", (p, x) -> raw(exp, real_log(p + x)), :right, (true, true, false)),
+            ("log(exp)", (p, x) -> real_log(raw(exp, p + x)), :right, (true, true, true)),
+            ("log(exp) with an inner log", (p, x) -> real_log(raw(exp, raw(exp, real_log(p + x)))), :right, (true, true, false)),
+            ("squared fractional power", (p, x) -> raw(^, raw(^, p + x, 1 // 2), 2), :right, (true, true, false)),
+            ("product of roots", (p, x) -> raw(*, raw(sqrt, p + x), raw(sqrt, p + 2x)), :right, (true, true, false)),
+            ("product with opposite shifts", (p, x) -> raw(*, raw(sqrt, p + x), raw(sqrt, x - p)), :right, (false, true, false)),
+            ("power of a product", (p, x) -> raw(^, raw(*, raw(sqrt, p - x), raw(exp, real_log(p - 2x))), 2), :left, (true, true, false)),
+            ("sum of logarithms", (p, x) -> raw(exp, real_log(p + x) + real_log(p + 2x)), :right, (true, true, false)),
+            ("scaled logarithm", (p, x) -> raw(exp, 2 * real_log(p + x^2)), :both, (true, true, false)),
+            ("log of a square", (p, x) -> raw(exp, real_log((p + x)^2)), :right, (true, true, true)),
+            ("log of an identically zero argument", (p, x) -> raw(exp, real_log(raw(*, p, x))), :right, (true, false, false)),
+            ("root of an identically zero base", (p, x) -> raw(^, raw(sqrt, raw(*, p, x)), 2), :right, (true, true, false)),
+            ("inverse root of an identically zero base", (p, x) -> raw(^, inverse_root(raw(*, p, x)), -2), :right, (true, false, false)),
+        )
+        value, assumptions = limit(expr(a, u), u, 0, side)
+        steps = side === :right ? (1.0e-8,) : side === :left ? (-1.0e-8,) : (-1.0e-8, 1.0e-8)
+        for (sample, in_domain) in zip((2, 0, -1), valid)
+            @test all(condition -> evaluate_at(condition, sample), assumptions) == in_domain
+            if in_domain
+                specialized, _ = limit(expr(sample, u), u, 0, side)
+                actual = evaluate_at(specialized, sample)
+                @test evaluate_at(value, sample) ≈ actual
+                for step in steps
+                    @test isapprox(expr(sample, step), actual; atol = 1.0e-6, rtol = 0)
+                end
+            else
+                @test_throws DomainError limit(expr(sample, u), u, 0, side)
+                for step in steps
+                    @test_throws DomainError expr(sample, step)
+                end
+            end
+        end
     end
 end
