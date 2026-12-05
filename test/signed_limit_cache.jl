@@ -17,11 +17,12 @@ end
             exp(-x) - exp(-x - exp(-x)),
         )
         value, recorded = uncached(expr, x)
+        @test !isempty(recorded)
         assumptions = LimitAssumptions()
         @test isequal(signed_limit_inf(expr, x, assumptions), value)
         @test isequal(assumptions.recorded, recorded)
 
-        # Every signed-limit body records something, so a hit leaves this empty.
+        # These bodies record assumptions, so only a cache hit leaves this empty.
         empty!(assumptions.recorded)
         @test isequal(signed_limit_inf(expr, x, assumptions), value)
         @test isempty(assumptions.recorded)

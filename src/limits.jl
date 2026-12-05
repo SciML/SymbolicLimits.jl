@@ -112,6 +112,49 @@ end
 limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =
     signed_limit_inf(expr, x, assumptions)[1]
 
+function log_monomial_degree_sign(expr, x)
+    expr === x && return (1, 1)
+    if isconstant(expr)
+        value = unwrap_const(expr)
+        value isa Real && isfinite(value) && !iszero(value) || return nothing
+        return (0, signbit(value) ? -1 : 1)
+    end
+    iscall(expr) || return nothing
+    type = symtype(expr)
+    (type === Number || type <: Real) || return nothing
+    op = operation(expr)
+    if op === (*)
+        degree, coefficient_sign = 0, 1
+        for arg in arguments(expr)
+            part = log_monomial_degree_sign(arg, x)
+            part === nothing && return nothing
+            degree, overflow = Base.Checked.add_with_overflow(degree, part[1])
+            overflow && return nothing
+            coefficient_sign *= part[2]
+        end
+        return degree, coefficient_sign
+    elseif op === (/)
+        num, den = arguments(expr)
+        numerator = log_monomial_degree_sign(num, x)
+        numerator === nothing && return nothing
+        denominator = log_monomial_degree_sign(den, x)
+        denominator === nothing && return nothing
+        degree, overflow = Base.Checked.sub_with_overflow(numerator[1], denominator[1])
+        overflow && return nothing
+        return degree, numerator[2] * denominator[2]
+    elseif op === (^)
+        base, exponent = arguments(expr)
+        part = log_monomial_degree_sign(base, x)
+        part === nothing && return nothing
+        exponent = unwrap_const(exponent)
+        exponent isa Integer && 0 < exponent <= typemax(Int) || return nothing
+        degree, overflow = Base.Checked.mul_with_overflow(part[1], Int(exponent))
+        overflow && return nothing
+        return degree, iseven(exponent) ? 1 : part[2]
+    end
+    return nothing
+end
+
 """
     signed_limit_inf(expr, x, assumptions)
 
@@ -156,6 +199,19 @@ end
 
 function gruntz_signed_limit(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptions) where {T}
     Field = symtype(expr)
+    if issym(x) && is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
+        arg = only(arguments(expr))
+        if iscall(arg) && operation(arg) === log
+            log_arg = only(arguments(arg))
+            monomial = log_monomial_degree_sign(log_arg, x)
+            # A nonzero degree determines the limit without coefficient arithmetic.
+            if monomial !== nothing && !iszero(monomial[1])
+                degree, coefficient_sign = monomial
+                coefficient_sign < 0 && throw(DomainError(log_arg, "Real logarithm has an eventually negative argument"))
+                return (degree < 0 ? 0 : Inf, 1)
+            end
+        end
+    end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
     isempty(Ω) && return (expr, sign(expr))
     ω_val = last(Ω)
