@@ -24,3 +24,63 @@ limit(x, x, 0)[1] == 0
 # the right) must throw rather than return one of the two sides.
 @syms a::Real b::Real
 @test_throws ArgumentError limit(a + (b - a) * exp(1 / x) / (1 + exp(1 / x)), x, 0)
+
+@syms u::Real
+@test limit(exp(log(u^2)), u, 0, :right) == (0, Set{Any}())
+v = 1 / (1 + u^2)
+@test_throws ArgumentError limit(exp(log(v^2)), v, Inf)
+
+@testset "Outer exp of log" begin
+    numeric_value(value) = SymbolicUtils.unwrap_const(simplify(value))
+    @test numeric_value(substitute(limit(exp(log(1 + a^2 + u)), u, 0, :right)[1], Dict(a => 2))) ≈ 5
+
+    g = (1 + u)^2 - 1
+    @test limit(exp(log(g)), u, 0, :left) == (0, Set{Any}())
+    @test limit(exp(log(g / u)), u, 0, :right) == (2, Set{Any}())
+
+    @testset "Factored polynomials" begin
+        for c in (60_000, 100_000)
+            @test limit(exp(log((c + u)^4)), u, 0, :right)[1] ≈ big(c)^4
+        end
+        g = 2 * (1 + u)^24
+        @test limit(exp(log(g)), u, 0, :right) == (2, Set{Any}())
+    end
+
+    @testset "Large monomial coefficients" begin
+        for c in (60_000, 100_000)
+            g = SymbolicUtils.term(^, c * u, 4)
+            coefficient = big(c)^4
+            @test limit(exp(log(g)), u, Inf) == (copysign(Inf, coefficient), Set{Any}())
+            reciprocal = SymbolicUtils.term(/, 1, g)
+            @test limit(exp(log(reciprocal)), u, Inf) == (copysign(0.0, 1 // coefficient), Set{Any}())
+        end
+        g = SymbolicUtils.term(^, -60_000 * u, 5)
+        @test limit(exp(log(g)), u, Inf) == (-Inf, Set{Any}())
+    end
+
+    @testset "Parameter specialization" begin
+        positive = ((1 + a^2 * u)^2 - 1 + u^2) / ((1 + 2a^2 * u)^2 - 1 + u^2)
+        sign_dependent = ((1 + a^2 * u)^2 - 1 - u^2) / (1 - (1 + a^2 * u)^2 - u^2)
+        for (g, generic) in ((positive, 1 // 2), (sign_dependent, -1))
+            expr = exp(log(g))
+            @test numeric_value(limit(substitute(expr, Dict(a => 0)), u, 0, :right)[1]) ≈ 1
+            value, assumptions = limit(expr, u, 0, :right)
+            @test value == generic
+            @test string.(collect(assumptions)) == ["a != 0"]
+        end
+    end
+
+    @testset "Independent argument" begin
+        @syms c::Real d::Real e::Real f::Real
+        g = (a + b + c + d + e + f)^9
+        expr = exp(log(g))
+        @test isequal(limit(expr, u, Inf), (expr, Set{Any}()))
+    end
+
+    @testset "Square representations" begin
+        for side in (:left, :right, :both)
+            @test limit(exp(log(x^2)), x, 0, side)[1] == 0
+        end
+        @test limit(exp(log(u^Int8(2))), u, 0, :right)[1] == 0
+    end
+end
