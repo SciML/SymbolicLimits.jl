@@ -1,5 +1,5 @@
 import SymbolicLimits: SymbolicLimits, limit
-using SymbolicUtils: @syms, BasicSymbolic
+using SymbolicUtils: @syms, BasicSymbolic, arguments, iscall, operation, unwrap_const
 using TermInterface: maketerm
 using SpecialFunctions: erf, sinint
 using Test
@@ -197,4 +197,50 @@ end
             end
         end
     end
+end
+
+@testset "Exact closed constants" begin
+    function evaluate(value, sample = nothing)
+        isequal(value, a) && return sample
+        iscall(value) && return operation(value)(map(arg -> evaluate(arg, sample), arguments(value))...)
+        return BigFloat(unwrap_const(value))
+    end
+
+    constants = (
+        ("pi", exact(identity, π), BigFloat(π)),
+        ("e", exact(identity, ℯ), BigFloat(ℯ)),
+        ("Euler gamma", exact(identity, Base.MathConstants.eulergamma), BigFloat(Base.MathConstants.eulergamma)),
+        ("golden ratio", exact(identity, Base.MathConstants.golden), BigFloat(Base.MathConstants.golden)),
+        ("Catalan", exact(identity, Base.MathConstants.catalan), BigFloat(Base.MathConstants.catalan)),
+        ("arithmetic", (1 + exact(sqrt, 5)) / 2, (1 + sqrt(BigFloat(5))) / 2),
+        ("nested exp and log", exact(log, 1 + exact(exp, 2 // 3)), log1p(exp(BigFloat(2) / 3))),
+    )
+    @testset "$name" for (name, c, reference) in constants
+        for sign in (-1, 1)
+            point = sign * c
+            @test limit(exact(exp, point * x), x, Inf) == (sign > 0 ? Inf : 0, Set{Any}())
+            @test limit(x * exact(log, 1 + exact(exp, point)), x, Inf) == (Inf, Set{Any}())
+            @test limit(x - point, x, point) == (0, Set{Any}())
+            value, assumptions = limit(exact(exp, x), x, point)
+            @test isempty(assumptions)
+            @test evaluate(value) ≈ exp(sign * reference)
+            value, assumptions = limit(exact(log, 1 + exact(exp, x)), x, point)
+            @test isempty(assumptions)
+            @test evaluate(value) ≈ log1p(exp(sign * reference))
+
+            value, assumptions = limit(exact(exp, exact(log, a + x - point)), x, 0, :right)
+            @test evaluate(value, sign * reference + 1) ≈ 1
+            for offset in (-1, 1)
+                @test all(condition -> evaluate(condition, sign * reference + offset), assumptions) == (offset > 0)
+            end
+        end
+        value, assumptions = limit(log(x), x, c)
+        @test isempty(assumptions)
+        @test evaluate(value) ≈ log(reference)
+        @test_throws DomainError limit(log(x), x, -c)
+    end
+
+    @test limit(exp(Base.MathConstants.golden * x), x, Inf) == (Inf, Set{Any}())
+    @test evaluate(limit(log(x), x, Base.MathConstants.golden)[1]) ≈ log(BigFloat(Base.MathConstants.golden))
+    @test limit(x * (exact(identity, Base.MathConstants.golden) - 2), x, Inf) == (-Inf, Set{Any}())
 end

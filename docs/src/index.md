@@ -42,6 +42,10 @@ variable. The limit variable and the other symbols are treated as real. A real l
 requires an eventually positive argument, and a real non-integer power requires an
 eventually nonnegative base, with a positive base required for a negative exponent. For example,
 `sqrt(x)` has a right-hand limit of zero at zero and raises `DomainError` from the left.
+Real inverse functions also require their arguments to stay in their domains along the
+approach. For example, `asin` and `acos` accept arguments in `[-1, 1]`, `atanh` requires
+`-1 < x < 1`, and `acosh` requires `x >= 1`. A limit point itself can lie on a domain
+boundary, as in the approach of `atanh(x)` to `Inf` when `x` tends to 1 from the left.
 Domain checks apply to operations present in the input expression. To preserve a nested
 operation that would be simplified during construction, use `SymbolicUtils.term`, as in
 `term(^, term(^, a + x, 1//2), 2)`.
