@@ -20,4 +20,3 @@ SUITE["limit"]["poly_log"] = @benchmarkable limit(
     $x^2 / ($x^2 + log($x)), $x, Inf
 )
 SUITE["limit"]["neg_inf"] = @benchmarkable limit($x * exp($x), $x, -Inf)
-SUITE["limit"]["sinc"] = @benchmarkable limit(sin($x) / $x, $x, 0)
