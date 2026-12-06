@@ -3,6 +3,7 @@ using Test
 
 @syms x::Real
 c = SymbolicUtils.term(identity, pi; type = Real)
+typed = SymbolicUtils.term(identity, pi; type = typeof(pi))
 wrapped(op, a, b) = SymbolicUtils.term(op, a, b; type = Real)
 
 # Older SymbolicUtils releases fold `pi * x` into a Float64 coefficient, which takes the
@@ -47,9 +48,24 @@ end
 
 @testset "Negative-infinity normalization of wrapped irrationals" begin
     f = pi * x
-    for (expr, value) in ((wrapped(/, f, f), 1), (wrapped(*, c, 0), 0))
+    for (expr, value) in (
+            (wrapped(/, f, f), 1),
+            (wrapped(*, c, 0), 0),
+            (wrapped(-, c, typed), 0),
+            (wrapped(/, c, typed), 1),
+            (wrapped(/, wrapped(*, c, x), wrapped(*, typed, x)), 1),
+        )
         @test isequal(limit(expr, x, -Inf), (value, Set{Any}()))
         @test isequal(limit(expr, x, -Inf, :right), (value, Set{Any}()))
+    end
+    for (op, value) in ((floor, 3), (sign, 1), (iszero, false))
+        expr = SymbolicUtils.term(op, c; type = op === iszero ? Bool : Real)
+        if SymbolicUtils.unwrap_const(SymbolicUtils.substitute(expr, Dict())) isa Number
+            @test isequal(limit(expr, x, -Inf), (value, Set{Any}()))
+            @test isequal(limit(expr, x, -Inf, :right), (value, Set{Any}()))
+        else
+            @test_throws ArgumentError limit(expr, x, -Inf)
+        end
     end
 end
 
