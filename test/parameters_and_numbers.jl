@@ -1,6 +1,9 @@
-using SymbolicLimits, SymbolicUtils
+using SymbolicLimits: SymbolicLimits
+using SymbolicUtils
 using SymbolicUtils: term
 using Test
+
+limit(args...) = SymbolicLimits.limit(args...; gruntz = true)
 
 @syms x::Real a::Real b::Real
 conditions(assumptions) = sort!(string.(collect(assumptions)))

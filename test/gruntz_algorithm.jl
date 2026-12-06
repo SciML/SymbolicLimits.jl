@@ -1,4 +1,4 @@
-import SymbolicLimits: SymbolicLimits, limit
+import SymbolicLimits: SymbolicLimits
 using SymbolicUtils: @syms, BasicSymbolic, arguments, iscall, operation, term, unwrap_const
 using TermInterface: maketerm
 import SpecialFunctions as SF
@@ -10,7 +10,8 @@ module CustomTrig
 end
 
 struct DownstreamExpression end
-limit(::DownstreamExpression, ::BasicSymbolic, h, side::Symbol) = :downstream
+SymbolicLimits.limit(::DownstreamExpression, ::BasicSymbolic, h, side::Symbol) = :downstream
+limit(args...) = SymbolicLimits.limit(args...; gruntz = true)
 
 @syms x::Real a::Real
 exact(op, args...) = maketerm(typeof(x), op, Any[args...], nothing)
@@ -27,6 +28,13 @@ exact(op, args...) = maketerm(typeof(x), op, Any[args...], nothing)
     @test limit(1 / x, x, 0, :left)[1] == -Inf
     @test limit(1 / x, x, 0, :right)[1] == Inf
     @test limit(atan(x) / x, x, -Inf, :right)[1] == 0
+end
+
+@testset "Exact symbolic output" begin
+    value, assumptions = limit(log(x), x, 2, :left)
+    @test isequal(value, exact(log, 2))
+    @test !(value isa Number)
+    @test isempty(assumptions)
 end
 
 @testset "Symbolic limit points and results" begin
@@ -64,8 +72,8 @@ end
     @test_throws r"Unsupported operation" limit(Base.sin(x), x, exact(CustomTrig.sin, 1))
 
     downstream = DownstreamExpression()
-    @test limit(downstream, x, 0, :right) === :downstream
-    @test limit(downstream, x, 0) === :downstream
+    @test SymbolicLimits.limit(downstream, x, 0, :right) === :downstream
+    @test SymbolicLimits.limit(downstream, x, 0) === :downstream
 
     @test limit(3, x, 0) == 3
     @test_throws ArgumentError limit(sin(x), x, Inf)

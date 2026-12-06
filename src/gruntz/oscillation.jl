@@ -304,65 +304,6 @@ end
 # (see `expand_dominated`) and the rating is tried again.
 bounded_limit(e::Sum, x::Atom) = with_oscillation_bounds(_bounded_limit, e, x)
 
-function oscillatory_domain_sign(e::Sum, x::Atom)
-    merged = merge_trig(e, x)
-    return try
-        with_oscillation_bounds(_oscillatory_domain_sign, merged, x)
-    catch err
-        (err isa GruntzError && err.msg == OSC_MSG) || rethrow()
-        lower = attained_trig_minimum(OscRater(x), merged)
-        lower === nothing && rethrow()
-        sgn(lower, x)
-    end
-end
-
-function _oscillatory_domain_sign(e::Sum, x::Atom)
-    r = rate(OscRater(x), e)
-    iv = r.iv
-    (iv === nothing || positive(iv)) && return sgn(r.P, x)
-    negative(iv) && return -sgn(r.P, x)
-    if iv.exact && !iv.cplx
-        s = sgn(r.P, x)
-        iszero(s) && return 0
-        tol = SIGN_TOL * max(1, modbound(iv))
-        (s > 0 ? iv.lo < -tol : iv.hi > tol) && return -1
-    end
-    return oscfail()
-end
-
-# For an unbounded continuous phase, its periodic extrema are attained arbitrarily far
-# along the approach. An exact lower envelope distinguishes a zero from a positive bound.
-function attained_trig_minimum(R::OscRater, e::Sum)
-    offset = zeroS()
-    terms = Tuple{Atom, Q, Sum}[]
-    for (m, c) in e.t
-        oscillating = filter(p -> hasosc(R, p.first), m.fs)
-        if isempty(oscillating)
-            offset = addS(offset, monoS(m, c))
-            continue
-        end
-        length(oscillating) == 1 || return nothing
-        a, q = only(oscillating)
-        a.kind === :fun && a.head in (:sin, :cos) && isinteger(q) && q > 0 || return nothing
-        hasosc(R, a.args[1]::Sum) && return nothing
-        coefficient = monoS(Mono(filter(p -> p.first != a, m.fs)), c)
-        push!(terms, (a, q, coefficient))
-        length(terms) <= 2 || return nothing
-    end
-    if length(terms) == 1
-        _, q, c = only(terms)
-        s = sgn(c, R.x)
-        return addS(offset, iseven(numerator(q)) && s >= 0 ? zeroS() : scaleS(c, Q(-s)))
-    elseif length(terms) == 2
-        (a, p, c), (b, q, d) = terms
-        a.head != b.head && skey(a.args[1]) == skey(b.args[1]) && isone(p) && isone(q) || return nothing
-        u, v = ratconst(c), ratconst(d)
-        (u === nothing || v === nothing) && return nothing
-        return subS(offset, powS(constS(u^2 + v^2), Q(1) // 2))
-    end
-    return nothing
-end
-
 function with_oscillation_bounds(analyze, e::Sum, x::Atom)
     err0 = try
         return analyze(e, x)
