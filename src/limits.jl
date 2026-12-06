@@ -105,6 +105,49 @@ end
 limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =
     signed_limit_inf(expr, x, assumptions)[1]
 
+function log_monomial_degree_sign(expr, x)
+    expr === x && return (1, 1)
+    if isconstant(expr)
+        value = unwrap_const(expr)
+        value isa Real && isfinite(value) && !iszero(value) || return nothing
+        return (0, signbit(value) ? -1 : 1)
+    end
+    iscall(expr) || return nothing
+    type = symtype(expr)
+    (type === Number || type <: Real) || return nothing
+    op = operation(expr)
+    if op === (*)
+        degree, coefficient_sign = 0, 1
+        for arg in arguments(expr)
+            part = log_monomial_degree_sign(arg, x)
+            part === nothing && return nothing
+            degree, overflow = Base.Checked.add_with_overflow(degree, part[1])
+            overflow && return nothing
+            coefficient_sign *= part[2]
+        end
+        return degree, coefficient_sign
+    elseif op === (/)
+        num, den = arguments(expr)
+        numerator = log_monomial_degree_sign(num, x)
+        numerator === nothing && return nothing
+        denominator = log_monomial_degree_sign(den, x)
+        denominator === nothing && return nothing
+        degree, overflow = Base.Checked.sub_with_overflow(numerator[1], denominator[1])
+        overflow && return nothing
+        return degree, numerator[2] * denominator[2]
+    elseif op === (^)
+        base, exponent = arguments(expr)
+        part = log_monomial_degree_sign(base, x)
+        part === nothing && return nothing
+        exponent = unwrap_const(exponent)
+        exponent isa Integer && 0 < exponent <= typemax(Int) || return nothing
+        degree, overflow = Base.Checked.mul_with_overflow(part[1], Int(exponent))
+        overflow && return nothing
+        return degree, iseven(exponent) ? 1 : part[2]
+    end
+    return nothing
+end
+
 """
     signed_limit_inf(expr, x, assumptions)
 
@@ -137,11 +180,17 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
-    if issym(x) && is_exp(expr)
+    if issym(x) && is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
         arg = only(arguments(expr))
         if iscall(arg) && operation(arg) === log
             log_arg = only(arguments(arg))
-            monomial_sign(log_arg, x) > 0 && return signed_limit_inf(log_arg, x, assumptions)
+            monomial = log_monomial_degree_sign(log_arg, x)
+            # A nonzero degree determines the limit without coefficient arithmetic.
+            if monomial !== nothing && !iszero(monomial[1])
+                degree, coefficient_sign = monomial
+                coefficient_sign < 0 && throw(DomainError(log_arg, "Real logarithm has an eventually negative argument"))
+                return (degree < 0 ? 0 : Inf, 1)
+            end
         end
     end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
@@ -205,20 +254,6 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         leading_coefficient, lc_sign
     end
     return res
-end
-
-# Sign of `c * x^k` as `x` approaches infinity, or zero when `expr` does not have that form.
-function monomial_sign(expr, x)
-    expr = unwrap_const(expr)
-    expr isa Real && return isfinite(expr) ? Int(sign(expr)) : 0
-    expr === x && return 1
-    iscall(expr) || return 0
-    op, args = operation(expr), arguments(expr)
-    (op === (*) || op === (/)) && return prod(arg -> monomial_sign(arg, x), args)
-    op === (^) || return 0
-    base_sign, exponent = monomial_sign(args[1], x), unwrap_const(args[2])
-    exponent isa Integer || return 0
-    return isodd(exponent) ? base_sign : abs(base_sign)
 end
 
 function is_mrv_member(expr, candidates, assumptions)
