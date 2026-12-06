@@ -67,35 +67,6 @@ has_wrapped_irrational(expr::BasicSymbolic) =
 unsupported_irrational_limit() =
     ArgumentError("This combination of an irrational constant and other terms is not supported")
 
-is_closed_irrational_call(expr) = iscall(expr) && wrapped_irrational(expr) === nothing &&
-    length(arguments(expr)) == 1 && wrapped_irrational(only(arguments(expr))) !== nothing
-
-function reflect_irrational_limit(expr::BasicSymbolic{T}, var) where {T}
-    substitutions = Dict{Any, Any}(var => -var)
-    for call in SymbolicUtils.search_variables(expr; is_atomic = is_closed_irrational_call)
-        value = unwrap_const(SymbolicUtils.substitute(call, Dict()))
-        if value isa Bool || value isa Number && isinteger(value)
-            substitutions[call] = value
-        end
-    end
-    constants = SymbolicUtils.search_variables(expr; is_atomic = ex -> wrapped_irrational(ex) !== nothing)
-    types = IdDict{Any, Type}()
-    for c in constants
-        value = wrapped_irrational(c)
-        types[value] = typejoin(get(types, value, Union{}), symtype(c))
-    end
-    # Keep exact coefficients opaque during substitution so a rounded coefficient cannot cancel one.
-    placeholders = IdDict{Any, Any}(value => SymbolicUtils.Sym{T}(gensym(); type) for (value, type) in types)
-    for c in constants
-        substitutions[c] = placeholders[wrapped_irrational(c)]
-    end
-    reflected = SymbolicUtils.substitute(expr, substitutions)
-    variables = SymbolicUtils.search_variables(reflected; is_atomic = issym)
-    isdisjoint(variables, values(placeholders)) && !has_wrapped_irrational(reflected) ||
-        throw(unsupported_irrational_limit())
-    return reflected
-end
-
 function irrational_limit_inf(expr, var, h)
     constant = wrapped_irrational(expr)
     constant === nothing || return constant, Set{Any}()
