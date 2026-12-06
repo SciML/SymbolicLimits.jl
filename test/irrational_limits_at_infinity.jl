@@ -45,6 +45,25 @@ only_trivial(assumptions) = all(a -> a === true, assumptions)
     @test_throws ArgumentError limit(pi * x, x, -Inf, :left)
 end
 
+@testset "Negative-infinity normalization of wrapped irrationals" begin
+    f = pi * x
+    for (expr, value) in ((wrapped(/, f, f), 1), (wrapped(*, c, 0), 0))
+        @test isequal(limit(expr, x, -Inf), (value, Set{Any}()))
+        @test isequal(limit(expr, x, -Inf, :right), (value, Set{Any}()))
+    end
+end
+
+@testset "Logarithm of a product with an irrational coefficient" begin
+    @syms xf::Float64
+    for var in (x, xf)
+        product = wrapped(*, var, c)
+        @test limit(product, var, Inf)[1] == Inf
+        @test limit(product, var, -Inf)[1] == -Inf
+        @test limit(exp(log(product)), var, Inf)[1] == Inf
+    end
+    @test limit(exp(log(pi * x)), x, Inf)[1] == Inf
+end
+
 @testset "unsupported irrational combinations at infinity" begin
     unsupported = ArgumentError("This combination of an irrational constant and other terms is not supported")
     mixed = wrapped(+, wrapped(*, x, c), -Float64(pi) * x)

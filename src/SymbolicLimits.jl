@@ -59,12 +59,22 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
         if signbit(h)
             side ∈ (:right, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of -Inf"))
-            has_wrapped_irrational(expr) && return irrational_limit_inf(expr, var, h)
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => -var)), var)
+            reflected = if has_wrapped_irrational(expr)
+                result = irrational_limit_inf(expr, var, h)
+                result === nothing || return result
+                reflect_irrational_limit(expr, var)
+            else
+                SymbolicUtils.substitute(expr, Dict(var => -var))
+            end
+            limit_inf(reflected, var)
         else
             side ∈ (:left, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of Inf"))
-            has_wrapped_irrational(expr) && return irrational_limit_inf(expr, var, h)
+            if has_wrapped_irrational(expr)
+                result = irrational_limit_inf(expr, var, h)
+                result === nothing && throw(unsupported_irrational_limit())
+                return result
+            end
             limit_inf(expr, var)
         end
     else

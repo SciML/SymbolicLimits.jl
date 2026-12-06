@@ -67,23 +67,44 @@ has_wrapped_irrational(expr::BasicSymbolic) =
 unsupported_irrational_limit() =
     ArgumentError("This combination of an irrational constant and other terms is not supported")
 
+function reflect_irrational_limit(expr::BasicSymbolic{T}, var) where {T}
+    constants = SymbolicUtils.search_variables(expr; is_atomic = ex -> wrapped_irrational(ex) !== nothing)
+    # Keep exact coefficients opaque during substitution so a rounded coefficient cannot cancel one.
+    placeholders = Dict(c => SymbolicUtils.Sym{T}(gensym(); type = symtype(c)) for c in constants)
+    substitutions = copy(placeholders)
+    substitutions[var] = -var
+    reflected = SymbolicUtils.substitute(expr, substitutions)
+    variables = SymbolicUtils.search_variables(reflected; is_atomic = issym)
+    isdisjoint(variables, values(placeholders)) && !has_wrapped_irrational(reflected) ||
+        throw(unsupported_irrational_limit())
+    return reflected
+end
+
 function irrational_limit_inf(expr, var, h)
-    assumptions = Set{Any}()
     constant = wrapped_irrational(expr)
-    constant === nothing || return constant, assumptions
+    constant === nothing || return constant, Set{Any}()
+    log_product = !signbit(h) && issym(var) && is_exp(expr)
+    if log_product
+        log_expr = only(arguments(expr))
+        iscall(log_expr) && operation(log_expr) === log || return nothing
+        expr = only(arguments(log_expr))
+        iscall(expr) && operation(expr) === (*) || return nothing
+    end
+    iscall(expr) || return nothing
     op = operation(expr)
     args = arguments(expr)
-    (op === (+) || op === (*) || op === (/)) && length(args) == 2 ||
-        throw(unsupported_irrational_limit())
+    (op === (+) || op === (*) || op === (/)) && length(args) == 2 || return nothing
     a, b = args
     variable_first = a === var
-    variable_first || b === var || throw(unsupported_irrational_limit())
+    variable_first || b === var || return nothing
     constant = wrapped_irrational(variable_first ? b : a)
-    constant === nothing && throw(unsupported_irrational_limit())
-    negative = xor(signbit(h), op !== (+) && signbit(float(constant)))
+    constant === nothing && return nothing
+    negative_coefficient = op !== (+) && signbit(float(constant))
+    log_product && negative_coefficient && return nothing
+    negative = xor(signbit(h), negative_coefficient)
     T = promote_type(typeof(h), typeof(constant))
     magnitude = op === (/) && !variable_first ? zero(T) : T(Inf)
-    return (negative ? -magnitude : magnitude), assumptions
+    return (negative ? -magnitude : magnitude), Set{Any}()
 end
 
 function isknownzero(expr)
