@@ -32,6 +32,8 @@ using SymbolicUtils: SymbolicUtils, simplify, unwrap_const
 using SymbolicUtils: BasicSymbolic, isterm, issym, isdiv, isadd, ismul, symtype
 using TermInterface: TermInterface, arguments, iscall, operation
 
+include("constants.jl")
+
 """
     is_exp(expr)
 
@@ -142,7 +144,7 @@ zero-equivalence heuristic.
 """
 function limit_inf(expr, x::BasicSymbolic)
     assumptions = LimitAssumptions()
-    return limit_inf(expr, x, assumptions), assumptions.recorded
+    return limit_value(limit_inf(expr, x, assumptions), expr), assumptions.recorded
 end
 
 limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =
@@ -211,8 +213,8 @@ For symbolic expressions, applies the Gruntz algorithm to compute the limit.
 
 A tuple `(limit, sign)` where:
 
-  - `limit`: The computed limit value
-  - `sign`: The sign of the limit
+  - `limit`: The computed limit value, with numeric constants kept exact
+  - `sign`: The sign of the limit, or `nothing` for a constant of undetermined sign
 """
 function signed_limit_inf(expr::Field, x::BasicSymbolic, assumptions) where {Field}
     @assert symtype(x) <: Field || Field <: symtype(x)
@@ -237,7 +239,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         end
     end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
-    isempty(Ω) && return (expr, sign(expr))
+    isempty(Ω) && return (expr, is_constant(expr) ? constant_sign(expr) : sign(expr))
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
@@ -287,6 +289,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     exponent === Inf && return (0, 0) # TODO: track sign
     leading_coefficient = get_series_term(expr2, ω_sym, h, exponent, assumptions)
     leading_coefficient, lc_sign = signed_limit_inf(leading_coefficient, x, assumptions)
+    iszero(exponent) || lc_sign !== nothing || throw_undetermined_sign(leading_coefficient)
     res = if exponent < 0
         # This will fail if leading_coefficient is not scalar, oh well, we'll solve that error later. Inf sign kinda matters.
         copysign(Inf, lc_sign), lc_sign
@@ -379,15 +382,15 @@ The simplified expression. Unlike [`log_exp_simplify`](@ref), this transformatio
 the domain because it replaces `exp(log(x))` with `x`.
 """
 strong_log_exp_simplify(expr) = expr
-function strong_log_exp_simplify(expr::BasicSymbolic)
+function strong_log_exp_simplify(expr::BasicSymbolic{T}) where {T}
     iscall(expr) || return unwrap_const(expr)
     operation(expr) in (log, exp) ||
         return unwrap_const(operation(expr)(strong_log_exp_simplify.(arguments(expr))...))
     arg = strong_log_exp_simplify(only(arguments(expr)))
     # TODO: return _log(arg)
     iscall(arg) && operation(arg) in (log, exp) &&
-        operation(arg) != operation(expr) || return operation(expr)(arg)
-    return only(arguments(arg))
+        operation(arg) != operation(expr) && return only(arguments(arg))
+    return operation(expr) === exp ? exact_exp(arg, T) : exact_log(arg, T)
 end
 
 """
@@ -437,7 +440,7 @@ function most_rapidly_varying_subexpressions(
             most_rapidly_varying_subexpressions(arg, x, assumptions)
         elseif op == exp
             arg = only(arguments(expr))
-            res = if isfinite(signed_limit_inf(arg, x, assumptions)[1])
+            res = if is_finite_limit(signed_limit_inf(arg, x, assumptions)[1])
                 most_rapidly_varying_subexpressions(arg, x, assumptions)
             else
                 mrv_join(x, assumptions)([expr], most_rapidly_varying_subexpressions(arg, x, assumptions)) # ensure that the inner most exprs stay last
@@ -520,11 +523,14 @@ function compare_variance_rapidity(expr1, expr2, x, assumptions)
     # isinf(lim) && return 1
 
     lim = signed_limit_inf(_log(expr1) / _log(expr2), x, assumptions)[1]
-    isknownzero(lim) && return -1
-    isfinite(lim) && return 0
+    is_zero_limit(lim) && return -1
+    is_finite_limit(lim) && return 0
     isinf(lim) && return 1
     error("Unexpected limit_inf result: $lim") # e.g. if it depends on other variables?
 end
+
+is_zero_limit(lim) = is_constant(lim) ? determined_sign(lim) == 0 : isknownzero(lim)
+is_finite_limit(lim) = is_constant(lim) || isfinite(lim)
 
 function mrv_join(x, assumptions)
     return function (mrvs1, mrvs2)
@@ -580,7 +586,7 @@ function rewrite(
     s = only(arguments(expr))
     t = h
     c = signed_limit_inf(s / t, x, assumptions)[1]
-    @assert isfinite(c) && !isknownzero(c)
+    @assert is_finite_limit(c) && !is_zero_limit(c)
     return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
 end
 
@@ -631,7 +637,7 @@ function get_series_term(
             exponent = get_leading_exponent(arg, ω, h, assumptions)
             t0 = get_series_term(arg, ω, h, exponent, assumptions)
             if i == 0
-                unwrap_const(_log(t0) + h * exponent) # _log(t0 * ω^exponent), but get the cancelation right.
+                unwrap_const(exact_log(t0, T) + h * exponent) # _log(t0 * ω^exponent), but get the cancelation right.
             else
                 # TODO: refactor this to share code for the "sum of powers of a series" form
                 sm = zero(Field)
@@ -663,7 +669,7 @@ function get_series_term(
                         sm += get_series_term(arg, ω, h, term, assumptions)^k / factorial(k) # this could overflow... oh well. It'll error if it does.
                     end
                 end
-                sm * exp(get_series_term(arg, ω, h, exponent, assumptions))
+                sm * exact_exp(get_series_term(arg, ω, h, exponent, assumptions), T)
             else
                 @assert exponent > 0 # from the theory.
                 # sum s^k/k!
@@ -867,7 +873,9 @@ Since zero equivalence of general expressions is undecidable, this function uses
 and records the result as an assumption that must hold for the computed limit to be correct.
 
 The function applies strong log-exp simplification and algebraic expansion before testing
-for zero equivalence.
+for zero equivalence. A numeric constant is instead decided by [`constant_sign`](@ref), and
+an error is thrown if it cannot be decided. Within other expressions, constant `exp` and
+`log` calls are treated as opaque symbols.
 
 # Arguments
 
@@ -898,9 +906,18 @@ function zero_equivalence_result(expr::BasicSymbolic, assumptions::LimitAssumpti
 end
 
 function zero_equivalence_result(expr)
-    res = isknownzero(simplify(strong_log_exp_simplify(expr), expand = true))
+    simplified = strong_log_exp_simplify(expr)
+    res = if is_constant(simplified)
+        determined_sign(simplified) == 0
+    else
+        isknownzero(simplify(abstract_if_symbolic(simplified), expand = true))
+    end
     return res, !res
 end
+
+abstract_if_symbolic(expr) = expr
+abstract_if_symbolic(expr::BasicSymbolic{T}) where {T} =
+    abstract_constants(expr, Dict{Any, Any}(), T, false)
 
 """
     limits_equal(left, right, assumptions)

@@ -34,6 +34,10 @@ Throws `ArgumentError` when `side` is not `:left`, `:right`, or `:both`, or when
 is incompatible with an infinite limit point. A two-sided finite limit throws `ArgumentError`
 when its one-sided values differ.
 
+Numeric constants such as `log(1 + exp(3)) - 3` are not rounded when their zero test or sign
+affects the result. If it cannot be determined, an `ErrorException` is thrown. A result that
+depends on other symbols keeps its constants unevaluated.
+
 # Examples
 
 ```jldoctest
@@ -86,7 +90,7 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
             right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var, assumptions)
             limits_equal(left, right, assumptions) ||
                 throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
-            right, assumptions.recorded
+            limit_value(right, expr), assumptions.recorded
         end
     end
 end
