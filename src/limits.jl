@@ -581,7 +581,76 @@ function rewrite(
     t = h
     c = signed_limit_inf(s / t, x, assumptions)[1]
     @assert isfinite(c) && !isknownzero(c)
-    return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
+    residual = s - c * t
+    return isknownzero(residual) ? ω^c : exp(residual) * ω^c
+end
+
+series_coefficient_op(op, checked_op, a, b) = op(a, b)
+
+function series_coefficient_op(op, checked_op, a::Union{Integer, Rational}, b::Union{Integer, Rational})
+    try
+        # Rational arithmetic already checks its intermediate operations.
+        return a isa Integer && b isa Integer ? checked_op(a, b) : op(a, b)
+    catch err
+        err isa OverflowError || rethrow()
+        return op(big(a), big(b))
+    end
+end
+
+add_series_coefficients(a, b) = series_coefficient_op(+, Base.Checked.checked_add, a, b)
+mul_series_coefficients(a, b) = series_coefficient_op(*, Base.Checked.checked_mul, a, b)
+
+pow_series_coefficient(a, n) = series_coefficient_op(^, ^, a, n)
+
+function pow_series_coefficient(a::Integer, n)
+    n == 1 && return a
+    half = pow_series_coefficient(a, n ÷ 2)
+    square = mul_series_coefficients(half, half)
+    return iseven(n) ? square : mul_series_coefficients(square, a)
+end
+
+function is_series_monomial(expr)
+    !iscall(expr) && return true
+    (ismul(expr) || isdiv(expr)) && return all(is_series_monomial, arguments(expr))
+    return isterm(expr) && operation(expr) == (^) && is_series_monomial(first(arguments(expr)))
+end
+
+function is_series_polynomial(expr, ω)
+    if issym(expr)
+        return expr.name == ω.name
+    elseif isconstant(expr)
+        value = unwrap_const(expr)
+        return value isa Union{Integer, Rational, Float16, Float32, Float64} && isfinite(value)
+    elseif isadd(expr) || ismul(expr)
+        return all(arg -> is_series_polynomial(arg, ω), arguments(expr))
+    elseif isterm(expr) && operation(expr) == ^
+        base, exponent = arguments(expr)
+        n = unwrap_const(exponent)
+        return n isa Real && isinteger(n) && 0 < n <= typemax(Int) &&
+            is_series_polynomial(base, ω)
+    end
+    return false
+end
+
+function sum_series_terms(expr, ω, h, i, assumptions, exact)
+    coefficient = exact ? 0 : zero(symtype(expr))
+    positive = negative = false
+    for arg in arguments(expr)
+        term = get_series_term(arg, ω, h, i, assumptions, exact)
+        coefficient = add_series_coefficients(coefficient, term)
+        if !exact && term isa Real
+            positive |= term > 0
+            negative |= term < 0
+        end
+    end
+    if coefficient isa Union{Float16, Float32, Float64} && positive && negative &&
+            is_series_polynomial(expr, ω)
+        # Test cancellation using the exact values represented by the binary floats.
+        exact_term = sum_series_terms(expr, ω, h, i, assumptions, true)
+        rounded = oftype(coefficient, exact_term)
+        return iszero(rounded) && !iszero(exact_term) ? exact_term : rounded
+    end
+    return coefficient
 end
 
 """
@@ -609,7 +678,7 @@ The coefficient of `ω^i` in the series expansion of `expr`.
 """
 function get_series_term(
         expr::BasicSymbolic{T}, ω::BasicSymbolic{T},
-        h, i::Int, assumptions
+        h, i::Int, assumptions, exact::Bool = false
     ) where {T}
     Field = symtype(expr)
     @assert symtype(ω) <: Field || Field <: symtype(ω)
@@ -617,9 +686,10 @@ function get_series_term(
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
 
     if isconstant(expr)
-        return get_series_term(unwrap_const(expr), ω, h, i, assumptions)
+        return get_series_term(unwrap_const(expr), ω, h, i, assumptions, exact)
     elseif issym(expr)
         if expr.name == ω.name
+            exact && return Int(i == 1)
             i == 1 ? one(Field) : zero(Field)
         else
             i == 0 ? expr : zero(Field)
@@ -681,12 +751,48 @@ function get_series_term(
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                t = i ÷ exponent
-                if t * exponent == i # integral
-                    get_series_term(base, ω, h, t, assumptions)^exponent
-                else
-                    zero(Field)
+                base_exponent = exact && !is_series_monomial(base) ?
+                    0 : get_leading_exponent(base, ω, h, assumptions)
+                structural_zero = exact ? 0 : zero(Field)
+                base_exponent === Inf && return structural_zero
+                if exponent > typemax(Int)
+                    base_exponent > 0 && return structural_zero
+                    error("Not implemented: POW with exponent $exponent that does not fit in an Int.")
                 end
+                n = Int(exponent)
+                if base_exponent isa Integer
+                    lead = widemul(n, base_exponent)
+                    i < lead && return structural_zero
+                    (lead < typemin(Int) || lead > typemax(Int)) &&
+                        error("Not implemented: POW with leading exponent $lead that does not fit in an Int.")
+                end
+                if i == n * base_exponent
+                    leading = get_series_term(base, ω, h, base_exponent, assumptions, exact)
+                    return pow_series_coefficient(leading, n)
+                end
+                is_series_monomial(base) && return structural_zero
+                cache = Dict{Tuple{Int, Int}, Any}()
+                function power_term(k, j)
+                    return get!(cache, (k, j)) do
+                        if k == 1
+                            return get_series_term(base, ω, h, j, assumptions, exact)
+                        end
+                        if j == k * base_exponent
+                            return pow_series_coefficient(power_term(1, base_exponent), k)
+                        end
+                        k1 = k ÷ 2
+                        k2 = k - k1
+                        exponent1 = k1 * base_exponent
+                        exponent2 = k2 * base_exponent
+                        coefficient_sum = structural_zero
+                        for m in exponent1:(j - exponent2)
+                            product = mul_series_coefficients(power_term(k1, m), power_term(k2, j - m))
+                            coefficient_sum = add_series_coefficients(coefficient_sum, product)
+                        end
+                        coefficient_sum
+                    end
+                end
+                power_term(n, i)
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -694,17 +800,18 @@ function get_series_term(
             error("Not implemented: $op")
         end
     elseif isadd(expr)
-        sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
+        sum_series_terms(expr, ω, h, i, assumptions, exact)
     elseif ismul(expr)
         arg1, arg_rest = Iterators.peel(arguments(expr))
         arg2 = prod(arg_rest)
-        exponent1 = get_leading_exponent(arg1, ω, h, assumptions)
-        exponent2 = get_leading_exponent(arg2, ω, h, assumptions)
-        sm = zero(Field)
+        # A polynomial's coefficients below order zero are structurally zero.
+        exponent1 = exact ? 0 : get_leading_exponent(arg1, ω, h, assumptions)
+        exponent2 = exact ? 0 : get_leading_exponent(arg2, ω, h, assumptions)
+        sm = exact ? 0 : zero(Field)
         for j in exponent1:(i - exponent2)
-            t1 = get_series_term(arg1, ω, h, j, assumptions)
-            t2 = get_series_term(arg2, ω, h, i - j, assumptions)
-            sm += t1 * t2
+            t1 = get_series_term(arg1, ω, h, j, assumptions, exact)
+            t2 = get_series_term(arg2, ω, h, i - j, assumptions, exact)
+            sm = add_series_coefficients(sm, mul_series_coefficients(t1, t2))
         end
         sm
     elseif isdiv(expr)
@@ -715,6 +822,8 @@ function get_series_term(
         den_exponent = get_leading_exponent(den, ω, h, assumptions)
         den_leading_term = get_series_term(den, ω, h, den_exponent, assumptions)
         @assert !zero_equivalence(den_leading_term, assumptions)
+        # A missing term must not round an enclosing exact coefficient.
+        i + den_exponent < num_exponent && return zero(Field)
         sm = zero(Field)
         for j in num_exponent:(i + den_exponent)
             t_num = get_series_term(num, ω, h, j, assumptions)
@@ -733,18 +842,19 @@ function get_series_term(
             end
             sm += sm2 * t_num
         end
-        sm / den_leading_term
+        series_coefficient_op(/, /, sm, den_leading_term)
     else
         error("Unknown Expr type")
     end
 end
 function get_series_term(
-        expr::Field, ω::BasicSymbolic{T}, h, i::Int, assumptions
+        expr::Field, ω::BasicSymbolic{T}, h, i::Int, assumptions, exact::Bool = false
     ) where {Field, T}
     @assert symtype(ω) <: Field || Field <: symtype(ω)
     issym(ω) ||
         throw(ArgumentError("Must expand with respect to a symbol. Got $ω"))
-    return i == 0 ? expr : zero(Field)
+    i != 0 && return exact ? 0 : zero(Field)
+    return exact && expr isa Union{Float16, Float32, Float64} ? Rational{BigInt}(expr) : expr
 end
 
 """
@@ -810,7 +920,15 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             base, exponent = args
             exponent = unwrap_const(exponent)
             if exponent isa Real && isinteger(exponent) && exponent > 0
-                exponent * get_leading_exponent(base, ω, h, assumptions)
+                base_exponent = get_leading_exponent(base, ω, h, assumptions)
+                if exponent isa Integer && base_exponent isa Integer
+                    lead = widemul(exponent, base_exponent)
+                    (lead < typemin(Int) || lead > typemax(Int)) &&
+                        error("Not implemented: POW with leading exponent $lead that does not fit in an Int.")
+                    Int(lead)
+                else
+                    exponent * base_exponent
+                end
             else
                 error("Not implemented: POW with noninteger exponent $exponent. Transform to log/exp.")
             end
@@ -823,7 +941,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
                 for arg in arguments(expr)
         )
         for i in exponent:typemax(Int)
-            sm = sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
+            sm = get_series_term(expr, ω, h, i, assumptions)
             if !zero_equivalence(sm, assumptions)
                 return i
             end
