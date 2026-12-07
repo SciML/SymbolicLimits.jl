@@ -51,6 +51,49 @@ is_exp(expr::BasicSymbolic) = iscall(expr) && operation(expr) == exp
 isconstant(expr::BasicSymbolic) = !issym(expr) && !iscall(expr)
 isaddmul(expr::BasicSymbolic) = isadd(expr) || ismul(expr)
 
+wrapped_irrational(expr) = nothing
+function wrapped_irrational(expr::BasicSymbolic)
+    isterm(expr) && operation(expr) === identity || return nothing
+    args = arguments(expr)
+    length(args) == 1 || return nothing
+    value = unwrap_const(only(args))
+    return value isa AbstractIrrational ? value : nothing
+end
+
+has_wrapped_irrational(expr) = false
+has_wrapped_irrational(expr::BasicSymbolic) =
+    iscall(expr) && (wrapped_irrational(expr) !== nothing || any(has_wrapped_irrational, arguments(expr)))
+
+unsupported_irrational_limit() =
+    ArgumentError("This combination of an irrational constant and other terms is not supported")
+
+function irrational_limit_inf(expr, var, h)
+    constant = wrapped_irrational(expr)
+    constant === nothing || return constant, Set{Any}()
+    log_product = !signbit(h) && issym(var) && is_exp(expr)
+    if log_product
+        log_expr = only(arguments(expr))
+        iscall(log_expr) && operation(log_expr) === log || return nothing
+        expr = only(arguments(log_expr))
+        iscall(expr) && operation(expr) === (*) || return nothing
+    end
+    iscall(expr) || return nothing
+    op = operation(expr)
+    args = arguments(expr)
+    (op === (+) || op === (*) || op === (/)) && length(args) == 2 || return nothing
+    a, b = args
+    variable_first = a === var
+    variable_first || b === var || return nothing
+    constant = wrapped_irrational(variable_first ? b : a)
+    constant === nothing && return nothing
+    negative_coefficient = op !== (+) && signbit(float(constant))
+    log_product && negative_coefficient && return nothing
+    negative = xor(signbit(h), negative_coefficient)
+    T = promote_type(typeof(h), typeof(constant))
+    magnitude = op === (/) && !variable_first ? zero(T) : T(Inf)
+    return (negative ? -magnitude : magnitude), Set{Any}()
+end
+
 function isknownzero(expr)
     value = unwrap_const(SymbolicUtils.unwrap(expr))
     return (value isa Number || value isa AbstractArray) && iszero(value)
@@ -59,9 +102,16 @@ end
 struct LimitAssumptions
     recorded::Set{Any}
     zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Bool}}
+    # (expr, x) => (limit, sign). A hit records nothing, so `recorded` must only grow.
+    signed_cache::IdDict{Tuple{BasicSymbolic, BasicSymbolic}, Tuple{Any, Any}}
 end
 
-LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}())
+function LimitAssumptions()
+    return LimitAssumptions(
+        Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}(),
+        IdDict{Tuple{BasicSymbolic, BasicSymbolic}, Tuple{Any, Any}}()
+    )
+end
 function Base.push!(assumptions::LimitAssumptions, condition)
     push!(assumptions.recorded, condition)
     return assumptions
@@ -105,6 +155,49 @@ end
 limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =
     signed_limit_inf(expr, x, assumptions)[1]
 
+function log_monomial_degree_sign(expr, x)
+    expr === x && return (1, 1)
+    if isconstant(expr)
+        value = unwrap_const(expr)
+        value isa Real && isfinite(value) && !iszero(value) || return nothing
+        return (0, signbit(value) ? -1 : 1)
+    end
+    iscall(expr) || return nothing
+    type = symtype(expr)
+    (type === Number || type <: Real) || return nothing
+    op = operation(expr)
+    if op === (*)
+        degree, coefficient_sign = 0, 1
+        for arg in arguments(expr)
+            part = log_monomial_degree_sign(arg, x)
+            part === nothing && return nothing
+            degree, overflow = Base.Checked.add_with_overflow(degree, part[1])
+            overflow && return nothing
+            coefficient_sign *= part[2]
+        end
+        return degree, coefficient_sign
+    elseif op === (/)
+        num, den = arguments(expr)
+        numerator = log_monomial_degree_sign(num, x)
+        numerator === nothing && return nothing
+        denominator = log_monomial_degree_sign(den, x)
+        denominator === nothing && return nothing
+        degree, overflow = Base.Checked.sub_with_overflow(numerator[1], denominator[1])
+        overflow && return nothing
+        return degree, numerator[2] * denominator[2]
+    elseif op === (^)
+        base, exponent = arguments(expr)
+        part = log_monomial_degree_sign(base, x)
+        part === nothing && return nothing
+        exponent = unwrap_const(exponent)
+        exponent isa Integer && 0 < exponent <= typemax(Int) || return nothing
+        degree, overflow = Base.Checked.mul_with_overflow(part[1], Int(exponent))
+        overflow && return nothing
+        return degree, iseven(exponent) ? 1 : part[2]
+    end
+    return nothing
+end
+
 """
     signed_limit_inf(expr, x, assumptions)
 
@@ -137,6 +230,31 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
+    return signed_limit_result(expr, x, assumptions)
+end
+
+signed_limit_result(expr, x, assumptions) = gruntz_signed_limit(expr, x, assumptions)
+function signed_limit_result(expr, x, assumptions::LimitAssumptions)
+    return get!(
+        () -> gruntz_signed_limit(expr, x, assumptions), assumptions.signed_cache, (expr, x)
+    )
+end
+
+function gruntz_signed_limit(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptions) where {T}
+    Field = symtype(expr)
+    if issym(x) && is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
+        arg = only(arguments(expr))
+        if iscall(arg) && operation(arg) === log
+            log_arg = only(arguments(arg))
+            monomial = log_monomial_degree_sign(log_arg, x)
+            # A nonzero degree determines the limit without coefficient arithmetic.
+            if monomial !== nothing && !iszero(monomial[1])
+                degree, coefficient_sign = monomial
+                coefficient_sign < 0 && throw(DomainError(log_arg, "Real logarithm has an eventually negative argument"))
+                return (degree < 0 ? 0 : Inf, 1)
+            end
+        end
+    end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
     if isempty(Ω)
         if is_exp(expr)
