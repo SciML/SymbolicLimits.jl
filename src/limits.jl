@@ -568,9 +568,7 @@ function get_series_term(
                 for k in 1:i
                     term = i ÷ k
                     if term * k == i # integral
-                        t = get_series_term(arg, ω, h, term, assumptions)
-                        isknownzero(t) && continue
-                        sm += t^k / factorial(k) # this could overflow... oh well. It'll error if it does.
+                        sm += get_series_term(arg, ω, h, term, assumptions)^k / factorial(k) # this could overflow... oh well. It'll error if it does.
                     end
                 end
                 c0 = get_series_term(arg, ω, h, 0, assumptions)
@@ -659,11 +657,14 @@ function get_series_term(
     return i == 0 ? expr : zero(Field)
 end
 
-function contains_log_of_nonadditive_argument(expr)
+depends_on(expr, ω) =
+    isequal(expr, ω) || (iscall(expr) && any(arg -> depends_on(arg, ω), arguments(expr)))
+
+function contains_log_of_nonadditive_argument(expr, ω)
     iscall(expr) || return false
     args = arguments(expr)
-    (operation(expr) == log && !isadd(only(args))) && return true
-    return any(contains_log_of_nonadditive_argument, args)
+    (operation(expr) == log && !isadd(only(args)) && depends_on(only(args), ω)) && return true
+    return any(arg -> contains_log_of_nonadditive_argument(arg, ω), args)
 end
 
 function contains_exp_outside_log(expr)
@@ -752,7 +753,7 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             error("Not implemented: $op")
         end
     elseif isadd(expr)
-        if h !== nothing && contains_log_of_nonadditive_argument(expr) &&
+        if h !== nothing && contains_log_of_nonadditive_argument(expr, ω) &&
                 !contains_exp_quotient(expr)
             # The logarithm can cancel against the exponent defining the basis.
             residual = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
@@ -762,7 +763,9 @@ function get_leading_exponent(expr::BasicSymbolic{T}, ω::BasicSymbolic{T}, h, a
             get_leading_exponent(arg, ω, h, assumptions)
                 for arg in arguments(expr)
         )
-        for i in exponent:typemax(Int)
+        exponent === Inf && return Inf
+        # `minimum` promotes to Float64 when any summand is identically zero.
+        for i in Int(exponent):typemax(Int)
             sm = sum(get_series_term(arg, ω, h, i, assumptions) for arg in arguments(expr))
             if !zero_equivalence(sm, assumptions)
                 return i

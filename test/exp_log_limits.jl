@@ -67,3 +67,27 @@ using Test
         @test false ∉ assumptions
     end
 end
+
+@testset "Identically zero terms in a sum" begin
+    ratio = exp(log(u) + 1 + u) / exp(log(u) + 2)
+    cancel = log(u) + log(1 / u)
+    @test limit((ratio * cancel + ratio^2 * cancel) / u^2, u, 0, :right)[1] == 0
+    @test limit((u * (exp(log(u)) - u) + u^3) / u^3, u, 0, :right)[1] == 1
+end
+
+@testset "Basis substitution requires a logarithm of the basis" begin
+    @syms ω::Real x::Real
+    h = -x
+    for (expr, order, substituted) in ((log(a) + ω, 0, false), (log(ω) + x, Inf, true))
+        assumptions = SymbolicLimits.LimitAssumptions()
+        @test SymbolicLimits.get_leading_exponent(expr, ω, h, assumptions) == order
+        residual = SymbolicUtils.substitute(expr, Dict(ω => exp(h)))
+        @test any(key -> isequal(key, residual), keys(assumptions.zero_cache)) == substituted
+    end
+end
+
+@testset "Underflowing exponential ratio with canceling logarithms" begin
+    ratio = exp(log(u) - 746) / exp(log(u) - 745)
+    # The value is exp(-1). Without common-scale cancellation, factorial overflow ends the search.
+    @test_throws OverflowError limit(ratio + (log(u) + log(1 / u)), u, 0, :right)
+end
