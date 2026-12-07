@@ -30,6 +30,17 @@ all the `assumptions` are true, then the returned `limit` is correct.
 thrown. Side defaults to `:both` for finite `h`, `:left` for `h = Inf`, and `:right` for
 `h = -Inf`.
 
+### Gruntz backend
+
+`limit(expr, var, h[, side]; gruntz = true)` uses a bundled implementation of Gruntz's algorithm adapted from
+[GruntzLimit.jl](https://github.com/jverzani/GruntzLimit.jl) by John Verzani (jverzani) and contributors, under the
+MIT license. It supports trigonometric, hyperbolic and special functions, finite symbolic limit points and free
+parameters. It returns exact symbolic values, so `limit(log(x), x, 2, :left; gruntz = true)` is `(log(2), Set{Any}())`
+where the default returns the `Float64` value `0.6931471805599453`. Its assumptions are conditions on the free
+parameters, such as `b != 0` for the limit `a/b` of `sin(a*x)/sin(b*x)` at zero. It throws an `ArgumentError` when no
+limit exists, a `DomainError` when a real logarithm, non-integer power or inverse function is provably outside its
+domain along the approach, and an `ErrorException` when it cannot compute the limit.
+
 ## Demo
 
 ```julia
@@ -52,4 +63,5 @@ limit(exp(x+exp(-x))-exp(x), x, Inf)[1]
 limit(x^7/exp(x), x, Inf)[1]
 limit(x^70000/exp(x), x, Inf)[1]
 limit(log(log(x*exp(x*exp(x))+1))-exp(exp(log(log(x))+1/x)), x, Inf)[1]
+limit(sin(x)/x, x, 0; gruntz = true)[1]
 ```
