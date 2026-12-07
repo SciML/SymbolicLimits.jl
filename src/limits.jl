@@ -102,9 +102,14 @@ end
 struct LimitAssumptions
     recorded::Set{Any}
     zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Union{Bool, Nothing}}}
+    expansion_variables::Set{BasicSymbolic}
 end
 
-LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Union{Bool, Nothing}}}())
+LimitAssumptions() = LimitAssumptions(
+    Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Union{Bool, Nothing}}}(), Set{BasicSymbolic}()
+)
+add_expansion_variable!(assumptions, ω) = nothing
+add_expansion_variable!(assumptions::LimitAssumptions, ω) = push!(assumptions.expansion_variables, ω)
 function Base.push!(assumptions::LimitAssumptions, condition)
     push!(assumptions.recorded, condition)
     return assumptions
@@ -240,6 +245,7 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     isempty(Ω) && return (expr, sign(expr))
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
+    add_expansion_variable!(assumptions, ω_sym)
 
     while !is_exp(ω_val) # equivalent to x ∈ Ω
         expr = recursive(expr) do f, ex
@@ -861,15 +867,15 @@ const _INT_MAGNITUDE_BITS = 8 * sizeof(Int) - 1
 
 # Bound the absolute coefficient sum and the degree by evaluating at 2
 # with all coefficients replaced by their magnitudes.
-polynomial_bits(x) = _INT_MAGNITUDE_BITS
-function polynomial_bits(x::Int)
+polynomial_bits(x, nonzero) = _INT_MAGNITUDE_BITS
+function polynomial_bits(x::Int, nonzero)
     x == typemin(Int) && return _INT_MAGNITUDE_BITS
     return max(1, 8 * sizeof(Int) - leading_zeros(abs(x)))
 end
 
-function polynomial_power_bits(base, exponent)
+function polynomial_power_bits(base, exponent, nonzero)
     exponent isa Int && 0 <= exponent < _INT_MAGNITUDE_BITS || return _INT_MAGNITUDE_BITS
-    bits = polynomial_bits(base)
+    bits = polynomial_bits(base, nonzero)
     return bits < _INT_MAGNITUDE_BITS ? max(1, bits * exponent) : _INT_MAGNITUDE_BITS
 end
 
@@ -883,34 +889,33 @@ function reciprocal_base_power(expr)
     return base, power
 end
 
-function polynomial_bits(expr::BasicSymbolic)
+function polynomial_bits(expr::BasicSymbolic, nonzero)
     value = unwrap_const(expr)
-    value isa BasicSymbolic || return polynomial_bits(value)
+    value isa BasicSymbolic || return polynomial_bits(value, nonzero)
     symtype(expr) <: Real || return _INT_MAGNITUDE_BITS
     issym(expr) && return 1
-    if isadd(expr) || ismul(expr)
-        addition = isadd(expr)
-        # The argument view can omit unit coefficients.
-        bits = polynomial_bits(expr.coeff)
-        for (base, entry) in expr.dict
-            bits < _INT_MAGNITUDE_BITS || return _INT_MAGNITUDE_BITS
-            term_bits = addition ? polynomial_bits(entry) + polynomial_bits(base) :
-                polynomial_power_bits(base, entry)
-            bits = addition ? max(bits, term_bits) + 1 : bits + term_bits
+    iscall(expr) || return _INT_MAGNITUDE_BITS
+    op = operation(expr)
+    args = arguments(expr)
+    if op === (+) || op === (*)
+        # Starting at one covers an implicit zero term or unit factor.
+        bits = 1
+        for arg in args
+            arg_bits = polynomial_bits(arg, nonzero)
+            bits = op === (+) ? max(bits, arg_bits) + 1 : bits + arg_bits
         end
         return bits
-    elseif isdiv(expr)
-        numerator, denominator = arguments(expr)
+    elseif op === (/)
+        numerator, denominator = args
         reciprocal = reciprocal_base_power(denominator)
-        reciprocal === nothing || return polynomial_bits(numerator) + last(reciprocal)
-    elseif isterm(expr)
-        op = operation(expr)
-        if op === (^)
-            base, exponent = arguments(expr)
-            return polynomial_power_bits(base, unwrap_const(exponent))
-        elseif op === exp && unwrap_const(only(arguments(expr))) === 0
-            return 1
+        if reciprocal !== nothing && first(reciprocal) in nonzero
+            return polynomial_bits(numerator, nonzero) + last(reciprocal)
         end
+    elseif op === (^)
+        base, exponent = args
+        return polynomial_power_bits(base, unwrap_const(exponent), nonzero)
+    elseif op === exp && unwrap_const(only(args)) === 0
+        return 1
     end
     return _INT_MAGNITUDE_BITS
 end
@@ -918,13 +923,13 @@ end
 function proof_polynomial(expr)
     return recursive(expr) do rec, node
         iscall(node) || return unwrap_const(node)
-        if isdiv(node)
+        op = operation(node)
+        if op === (/)
             numerator, denominator = arguments(node)
             base, power = reciprocal_base_power(denominator)
             reciprocal = SymbolicUtils.term(inv, base; vartype = SymbolicUtils.vartype(base))
             return rec(numerator) * reciprocal^power
         end
-        op = operation(node)
         op === exp && return 1
         return op(rec.(arguments(node))...)
     end
@@ -956,7 +961,7 @@ for zero equivalence.
 Adds an assumption about the zero-equivalence of `expr` to the `assumptions` set.
 The assumption can be omitted if exact integer polynomial expansion proves
 zero. The proof bounds coefficient and exponent arithmetic and treats
-powers of reciprocals of free symbols as polynomial terms.
+reciprocal powers of the solver's expansion variables as polynomial terms.
 """
 function zero_equivalence(expr, assumptions)
     if isknownzero(expr)
@@ -970,13 +975,15 @@ end
 
 zero_equivalence_result(expr, assumptions) = zero_equivalence_result(expr)
 function zero_equivalence_result(expr::BasicSymbolic, assumptions::LimitAssumptions)
-    return get!(() -> zero_equivalence_result(expr), assumptions.zero_cache, expr)
+    return get!(assumptions.zero_cache, expr) do
+        zero_equivalence_result(expr; nonzero = assumptions.expansion_variables)
+    end
 end
 
-function zero_equivalence_result(expr)
+function zero_equivalence_result(expr; nonzero = ())
     rewritten = strong_log_exp_simplify(expr)
     res = isknownzero(simplify(rewritten, expand = true))
-    if res && !isknownzero(rewritten) && polynomial_bits(expr) < _INT_MAGNITUDE_BITS
+    if res && !isknownzero(rewritten) && polynomial_bits(expr, nonzero) < _INT_MAGNITUDE_BITS
         isknownzero(SymbolicUtils.expand(proof_polynomial(expr))) && return res, nothing
     end
     return res, !res

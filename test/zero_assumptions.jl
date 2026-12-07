@@ -53,4 +53,22 @@ using SymbolicLimits, SymbolicUtils, Test
         SymbolicLimits.zero_equivalence(identity * fraction, assumptions)
         @test assumptions == Set([false])
     end
+
+    @testset "parameter poles" begin
+        expr = x * ((1 + 1 / y) * (2 + 1 / y) - 2 - 3 / y - 1 / y^2)
+        value, assumptions = limit(expr, x, Inf)
+        @test isequal(value, 0) && false in assumptions
+    end
+
+    @testset "unit and non-unit coefficients" begin
+        unit = (x + y) * (x - y) - x^2 + y^2
+        scaled = 3 * (x + y) * (x - y) - 3x^2 + 3y^2
+        for expr in (unit, scaled)
+            assumptions = SymbolicLimits.LimitAssumptions()
+            for _ in 1:2
+                @test SymbolicLimits.zero_equivalence(expr, assumptions)
+                @test isempty(assumptions.recorded)
+            end
+        end
+    end
 end
