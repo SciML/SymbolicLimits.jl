@@ -35,8 +35,8 @@ v = 1 / (1 + u^2)
     @test numeric_value(substitute(limit(exp(log(1 + a^2 + u)), u, 0, :right)[1], Dict(a => 2))) ≈ 5
 
     g = (1 + u)^2 - 1
-    @test_throws AssertionError limit(exp(log(g)), u, 0, :left)
-    @test_throws AssertionError limit(exp(log(g / u)), u, 0, :right)
+    @test_throws DomainError limit(exp(log(g)), u, 0, :left)
+    @test limit(exp(log(g / u)), u, 0, :right)[1] == 2
 
     @testset "Factored polynomials" begin
         for c in (60_000, 100_000)
@@ -63,11 +63,13 @@ v = 1 / (1 + u^2)
         positive = ((1 + a^2 * u)^2 - 1 + u^2) / ((1 + 2a^2 * u)^2 - 1 + u^2)
         sign_dependent = ((1 + a^2 * u)^2 - 1 - u^2) / (1 - (1 + a^2 * u)^2 - u^2)
         for g in (positive, sign_dependent)
-            expr = exp(log(g))
-            at_zero = Dict(a => 0)
-            @test numeric_value(limit(substitute(expr, at_zero), u, 0, :right)[1]) ≈ 1
-            @test numeric_value(substitute(limit(expr, u, 0, :right)[1], at_zero)) ≈ 1
+            @test numeric_value(limit(substitute(exp(log(g)), Dict(a => 0)), u, 0, :right)[1]) ≈ 1
         end
+        # The limits for nonzero `a` are not continuous at `a = 0`.
+        @test numeric_value(substitute(limit(exp(log(positive)), u, 0, :right)[1], Dict(a => 0))) ≈ 1 // 2
+        @test numeric_value(limit(substitute(exp(log(positive)), Dict(a => 2)), u, 0, :right)[1]) ≈ 1 // 2
+        @test numeric_value(limit(sign_dependent, u, 0, :right)[1]) == -1
+        @test_throws DomainError limit(substitute(exp(log(sign_dependent)), Dict(a => 2)), u, 0, :right)
     end
 
     @testset "Independent argument" begin
