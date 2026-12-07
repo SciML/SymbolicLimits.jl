@@ -66,6 +66,7 @@ signof(L::Infinity) = L.sign == 0 ? throw(L.need) : L.sign
 include("canonical.jl")
 include("constructors.jl")
 include("numeric.jl")
+include("special_bounds.jl")
 include("fourier_motzkin.jl")
 include("conditions.jl")
 include("series.jl")

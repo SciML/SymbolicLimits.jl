@@ -1,4 +1,4 @@
-using SpecialFunctions: sinint
+using SpecialFunctions: besselj, sinint
 using SymbolicLimits, SymbolicUtils
 using SymbolicLimits: Gruntz
 using Test
@@ -61,14 +61,14 @@ end
     @syms x::Real a::Real
     real_x = x
     @syms x::BigFloat
-    @test isequal(limit(real_x + x, real_x, 0), (x, Set{Any}()))
-    @test isequal(limit(real_x + x, x, 0), (real_x, Set{Any}()))
+    @test isequal(limit(real_x + x, real_x, 0; gruntz = true), (x, Set{Any}()))
+    @test isequal(limit(real_x + x, x, 0; gruntz = true), (real_x, Set{Any}()))
 
     for (p, expected) in ((3, 5), (7, 7), (3, 5))
-        @test limit((p^real_x + 5^real_x)^(1 / real_x), real_x, Inf) == (expected, Set{Any}())
+        @test limit((p^real_x + 5^real_x)^(1 / real_x), real_x, Inf; gruntz = true) == (expected, Set{Any}())
     end
     for p in (a, x, a)
-        @test isequal(limit(sin(p * real_x) / real_x, real_x, 0), (p, Set{Any}()))
+        @test isequal(limit(sin(p * real_x) / real_x, real_x, 0; gruntz = true), (p, Set{Any}()))
     end
 end
 
@@ -80,13 +80,8 @@ end
     for bits in (80, 256)
         setprecision(BigFloat, bits) do
             near_zero = Gruntz.from_term(logs - c)
-            if VERSION < v"1.12" && bits == 80
-                @test_throws r"Cannot compute the limit: cannot resolve the sign of a numerical residual" limit(x * (logs - c), x, Inf)
-                @test_throws Gruntz.GruntzError Gruntz.zerostate(near_zero)
-            else
-                @test limit(x * (logs - c), x, Inf) == (Inf, Set{Any}())
-                @test Gruntz.zerostate(near_zero) === false
-            end
+            @test limit(x * (logs - c), x, Inf; gruntz = true) == (Inf, Set{Any}())
+            @test Gruntz.zerostate(near_zero) === false
             @test Gruntz.zerostate(Gruntz.from_term(t(30) - t(10) - t(3))) === true
         end
     end
@@ -119,21 +114,14 @@ end
         end
         @test sign(reference) == (iszero(offset) ? 1 : -1)
         expected = copysign(Inf, reference)
-        needs_refinement = bits == 80 || (bits == 128 && step == fine_step)
         setprecision(BigFloat, bits) do
             for (name, f) in cases
                 @testset "$name at $bits bits, offset $offset" begin
                     coefficient = f(logs - (cutoff + offset))
                     constant = Gruntz.from_term(coefficient)
-                    if VERSION < v"1.12" && needs_refinement
-                        @test_throws r"Cannot compute the limit: cannot resolve the sign of a numerical residual" limit(x * coefficient, x, Inf)
-                        @test_throws Gruntz.GruntzError Gruntz.csign(constant)
-                        @test_throws Gruntz.GruntzError Gruntz.zerostate(constant)
-                    else
-                        @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
-                        @test Gruntz.csign(constant) == Int(sign(expected))
-                        @test Gruntz.zerostate(constant) === false
-                    end
+                    @test limit(x * coefficient, x, Inf; gruntz = true) == (expected, Set{Any}())
+                    @test Gruntz.csign(constant) == Int(sign(expected))
+                    @test Gruntz.zerostate(constant) === false
                 end
             end
         end
@@ -155,11 +143,7 @@ end
     setprecision(BigFloat, 80) do
         lo, hi = Gruntz.constant_bounds(residual)
         @test lo <= 0 <= hi
-        if VERSION >= v"1.12"
-            @test Gruntz.zerostate(residual) === false
-        else
-            @test_throws Gruntz.GruntzError Gruntz.zerostate(residual)
-        end
+        @test Gruntz.zerostate(residual) === false
     end
 end
 
@@ -174,10 +158,10 @@ end
     sign_error = r"Cannot compute the limit: cannot resolve the sign of a numerical residual"
     floor_error = r"Cannot compute the limit: cannot resolve the integer boundary of floor"
     cases = Tuple{Int, String, Function, Any, Union{Float64, Regex}}[
-        (128, "floor review case", floor, floor_residual, VERSION < v"1.12" ? sign_error : -Inf),
+        (128, "floor review case", floor, floor_residual, -Inf),
         (256, "floor review case", floor, floor_residual, -Inf),
-        (80, "sign review case", identity, mixed_residual, sign_error),
-        (256, "sign review case", identity, mixed_residual, sign_error),
+        (80, "sign review case", identity, mixed_residual, Inf),
+        (256, "sign review case", identity, mixed_residual, Inf),
     ]
     logs = raw(log, 10) - raw(log, 3) + raw(log, 5)
     for bits in (80, 128, 256)
@@ -190,10 +174,19 @@ end
             residual = logs - (cutoff - direction * 2step) + extra
             name = "$(mixed ? "mixed" : "logarithmic"), side $direction"
             for op in (floor, ceil, identity)
-                expected = mixed ? (op === identity ? sign_error : floor_error) : direction * Inf
-                push!(cases, (bits, name, op, residual, expected))
+                push!(cases, (bits, name, op, residual, direction * Inf))
             end
         end
+    end
+    # The first residual is below 2^-600, past the 512-bit refinement. A Bessel J of
+    # irrational order has no certified bounds.
+    below_refinement = logs - setprecision(BigFloat, 1024) do
+        return floor(BigInt, log(BigFloat(50) / 3) * BigFloat(2)^600) // big(2)^600
+    end
+    uncertified = raw(besselj, raw(log, 2), 1 // 3)
+    for bits in (80, 128, 256), op in (floor, ceil, identity)
+        push!(cases, (bits, "below 512 bits", op, below_refinement, sign_error))
+        push!(cases, (bits, "uncertified", op, uncertified, op === identity ? sign_error : floor_error))
     end
     for (bits, name, op, residual, expected) in cases
         @testset "$op at $bits bits ($name)" begin
@@ -201,9 +194,9 @@ end
                 coefficient = op === floor ? 2 * raw(floor, 1 + residual) - 1 :
                     op === ceil ? 2 * raw(ceil, 1 + residual) - 3 : residual
                 if expected isa Regex
-                    @test_throws expected limit(x * coefficient, x, Inf)
+                    @test_throws expected limit(x * coefficient, x, Inf; gruntz = true)
                 else
-                    @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
+                    @test limit(x * coefficient, x, Inf; gruntz = true) == (expected, Set{Any}())
                 end
                 if op === identity
                     constant = Gruntz.from_term(residual)

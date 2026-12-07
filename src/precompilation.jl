@@ -12,6 +12,6 @@
         limit(reciprocal_expr, x, 0, :right)
         limit(positive_inf_expr, x, Inf)
         limit(negative_inf_expr, x, -Inf)
-        limit(sinc_expr, x, 0)
+        limit(sinc_expr, x, 0; gruntz = true)
     end
 end

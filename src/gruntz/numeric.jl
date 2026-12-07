@@ -21,13 +21,58 @@
 # SOFTWARE.
 
 const ConstantBounds = Tuple{BigFloat, BigFloat}
+const BOUNDS_PRECISION = ScopedValue{Union{Nothing, Int}}(nothing)
+
+bounds_precision() = @something BOUNDS_PRECISION[] precision(BigFloat)
+bound_float(x, mode = RoundNearest) = BigFloat(x, mode; precision = bounds_precision())
+
+# MPFR operations here take their working precision and rounding explicitly.
+for (op, mpfr) in (
+        (:bound_neg, :mpfr_neg), (:bound_exp, :mpfr_exp),
+        (:bound_log, :mpfr_log), (:bound_log1p, :mpfr_log1p), (:bound_atan, :mpfr_atan),
+        (:bound_sin, :mpfr_sin), (:bound_cos, :mpfr_cos), (:bound_erf, :mpfr_erf),
+        (:bound_gamma, :mpfr_gamma), (:bound_digamma, :mpfr_digamma), (:bound_zeta, :mpfr_zeta),
+        (:bound_airyai, :mpfr_ai), (:bound_expinti, :mpfr_eint), (:bound_erfc, :mpfr_erfc),
+        (:bound_dilog, :mpfr_li2),
+    )
+    @eval function $op(x::BigFloat)
+        z = BigFloat(; precision = precision(x))
+        ccall(($(QuoteNode(mpfr)), :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Cint), z, x, 0)
+        return z
+    end
+end
+
+for (op, mpfr) in (
+        (:bound_add, :mpfr_add), (:bound_sub, :mpfr_sub), (:bound_mul, :mpfr_mul),
+        (:bound_div, :mpfr_div), (:bound_pow, :mpfr_pow),
+    )
+    @eval function $op(x::BigFloat, y::BigFloat)
+        z = BigFloat(; precision = max(precision(x), precision(y)))
+        ccall(($(QuoteNode(mpfr)), :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Cint), z, x, y, 0)
+        return z
+    end
+end
+
+function bound_pow(x::BigFloat, n::BigInt)
+    z = BigFloat(; precision = precision(x))
+    ccall((:mpfr_pow_z, :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigInt}, Cint), z, x, n, 0)
+    return z
+end
+
+function bound_floor(x::BigFloat)
+    z = BigFloat(; precision = precision(x))
+    ccall((:mpfr_floor, :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}), z, x)
+    return z
+end
+
+bound_abs(x::BigFloat) = signbit(x) ? bound_neg(x) : x
 
 struct NumericCache
     precision::Int
     rounding::RoundingMode
     atoms::Dict{Atom, ConstantBounds}
 end
-NumericCache() = NumericCache(precision(BigFloat), rounding(BigFloat), Dict{Atom, ConstantBounds}())
+NumericCache() = NumericCache(bounds_precision(), rounding(BigFloat), Dict{Atom, ConstantBounds}())
 
 # MPFR rounds each primitive to an adjacent representable number. Stepping
 # outward also encloses the exact result at underflow and overflow.
@@ -41,7 +86,7 @@ end
 function add_bounds(a::ConstantBounds, b::ConstantBounds)
     a[1] == a[2] == 0 && return b
     b[1] == b[2] == 0 && return a
-    return constant_bounds(lower(a[1] + b[1]), upper(a[2] + b[2]))
+    return constant_bounds(lower(bound_add(a[1], b[1])), upper(bound_add(a[2], b[2])))
 end
 
 function mul_bounds(a::ConstantBounds, b::ConstantBounds)
@@ -50,7 +95,7 @@ function mul_bounds(a::ConstantBounds, b::ConstantBounds)
     elseif b[1] == b[2] == 1
         return a
     end
-    products = (a[1] * b[1], a[1] * b[2], a[2] * b[1], a[2] * b[2])
+    products = (bound_mul(a[1], b[1]), bound_mul(a[1], b[2]), bound_mul(a[2], b[1]), bound_mul(a[2], b[2]))
     return constant_bounds(lower(minimum(products)), upper(maximum(products)))
 end
 
@@ -60,35 +105,49 @@ function pow_bounds(a::ConstantBounds, e::Q)
     if isinteger(e)
         n = numerator(e)
         n < 0 && lo <= 0 <= hi && return nothing
-        p, q = lo^n, hi^n
-        minval = iseven(n) && lo <= 0 <= hi ? zero(lo) : lower(min(p, q))
+        p, q = bound_pow(lo, n), bound_pow(hi, n)
+        minval = iseven(n) && lo <= 0 <= hi ? bound_float(0) : lower(min(p, q))
         return constant_bounds(minval, upper(max(p, q)))
     end
     (lo < 0 || (iszero(lo) && e < 0)) && return nothing
-    exponent = constant_bounds(e)
+    exponent = closed_bounds(e)
     exponent === nothing && return nothing
     p, q = exponent
     (p <= 0 <= q) && return nothing
-    values = (lo^p, lo^q, hi^p, hi^q)
-    return constant_bounds(max(zero(lo), lower(minimum(values))), upper(maximum(values)))
+    values = (bound_pow(lo, p), bound_pow(lo, q), bound_pow(hi, p), bound_pow(hi, q))
+    return constant_bounds(max(bound_float(0), lower(minimum(values))), upper(maximum(values)))
 end
 
-function constant_bounds(q::Q)
+function constant_bounds(x::Union{Q, Atom, Sum}, bits::Int = bounds_precision())
+    return with(() -> closed_bounds(x), BOUNDS_PRECISION => bits)
+end
+
+function closed_bounds(q::Q)
     n, d = abs(numerator(q)), denominator(q)
-    p, r = BigFloat(n, RoundDown), BigFloat(n, RoundUp)
-    a, b = BigFloat(d, RoundDown), BigFloat(d, RoundUp)
+    p, r = bound_float(n, RoundDown), bound_float(n, RoundUp)
+    a, b = bound_float(d, RoundDown), bound_float(d, RoundUp)
     all(isfinite, (p, r, a, b)) || return nothing
     iszero(n) && return (p, r)
     if a == b == 1
-        return q > 0 ? (p, r) : (-r, -p)
+        return q > 0 ? (p, r) : (bound_neg(r), bound_neg(p))
     end
-    lo, hi = max(zero(p), lower(p / b)), upper(r / a)
-    return q > 0 ? constant_bounds(lo, hi) : constant_bounds(-hi, -lo)
+    lo, hi = max(bound_float(0), lower(bound_div(p, b))), upper(bound_div(r, a))
+    return q > 0 ? constant_bounds(lo, hi) : constant_bounds(bound_neg(hi), bound_neg(lo))
 end
 
-function constant_bounds(a::Atom)
+function lipschitz_bounds(f, (lo, hi)::ConstantBounds)
+    # f has Lipschitz constant 1 and range in [-1, 1].
+    v = f(lo)
+    width = upper(bound_sub(hi, lo))
+    return (
+        max(bound_float(-1), lower(bound_sub(lower(v), width))),
+        min(bound_float(1), upper(bound_add(upper(v), width))),
+    )
+end
+
+function closed_bounds(a::Atom)
     cache = CONTEXT[].numeric_cache
-    if cache !== nothing && cache.precision == precision(BigFloat) &&
+    if cache !== nothing && cache.precision == bounds_precision() &&
             cache.rounding === rounding(BigFloat) && a.kind !== :leaf &&
             all(u -> ratconst(u::Sum) !== nothing, a.args)
         bounds = get(cache.atoms, a, nothing)
@@ -104,64 +163,59 @@ function evaluate_atom_bounds(a::Atom)
     if a.kind === :leaf
         h = a.head
         if h === Base.MathConstants.golden
-            r = sqrt(BigFloat(5))
-            unit = one(r)
-            return (lower((unit + lower(r)) / 2), upper((unit + upper(r)) / 2))
+            return endpoints((SpecialInterval(1) + SpecialInterval(5)^(1 // 2)) / SpecialInterval(2))
         end
         h === π || h === Base.MathConstants.eulergamma || h === Base.MathConstants.catalan || return nothing
-        return (BigFloat(h, RoundDown), BigFloat(h, RoundUp))
+        return (bound_float(h, RoundDown), bound_float(h, RoundUp))
     elseif a.kind === :base
-        return constant_bounds(a.args[1]::Sum)
+        return closed_bounds(a.args[1]::Sum)
     end
 
     h, u = a.head, a.args[1]::Sum
     if h === :log && get(u.t, ONEMONO, zero(Q)) == 1
-        b = constant_bounds(subS(u, oneS()))
+        b = closed_bounds(subS(u, oneS()))
         (b === nothing || b[1] <= -1) && return nothing
-        return constant_bounds(lower(log1p(b[1])), upper(log1p(b[2])))
+        return constant_bounds(lower(bound_log1p(b[1])), upper(bound_log1p(b[2])))
     end
 
-    b = constant_bounds(u)
+    b = closed_bounds(u)
     b === nothing && return nothing
     lo, hi = b
     if h === :exp
-        return constant_bounds(max(zero(lo), lower(exp(lo))), upper(exp(hi)))
+        return constant_bounds(max(bound_float(0), lower(bound_exp(lo))), upper(bound_exp(hi)))
     elseif h === :log
         lo > 0 || return nothing
-        return constant_bounds(lower(log(lo)), upper(log(hi)))
+        return constant_bounds(lower(bound_log(lo)), upper(bound_log(hi)))
     elseif h === :atan
-        return constant_bounds(lower(atan(lo)), upper(atan(hi)))
+        return constant_bounds(lower(bound_atan(lo)), upper(bound_atan(hi)))
     elseif h === :erf
-        return constant_bounds(lower(SpecialFunctions.erf(lo)), upper(SpecialFunctions.erf(hi)))
+        return constant_bounds(lower(bound_erf(lo)), upper(bound_erf(hi)))
     elseif h === :sin || h === :cos
-        # Both functions have Lipschitz constant 1 on the real line.
-        v = h === :sin ? sin(lo) : cos(lo)
-        width = upper(hi - lo)
-        return (max(-one(v), lower(lower(v) - width)), min(one(v), upper(upper(v) + width)))
+        return lipschitz_bounds(h === :sin ? bound_sin : bound_cos, b)
     elseif h === :abs
-        return (lo <= 0 <= hi ? zero(lo) : min(abs(lo), abs(hi)), max(abs(lo), abs(hi)))
+        return (lo <= 0 <= hi ? bound_float(0) : min(bound_abs(lo), bound_abs(hi)), max(bound_abs(lo), bound_abs(hi)))
     elseif h === :sign
         sg = bounds_sign(b)
-        return sg === nothing ? nothing : (BigFloat(sg), BigFloat(sg))
+        return sg === nothing ? nothing : closed_bounds(Q(sg))
     elseif h === :floor
-        return (floor(lo), floor(hi))
+        return (bound_floor(lo), bound_floor(hi))
     elseif h === :fracpart
-        f = floor(lo)
-        f == floor(hi) || return (zero(lo), one(hi))
-        return add_bounds(b, (-f, -f))
+        f = bound_floor(lo)
+        f == bound_floor(hi) || return (bound_float(0), bound_float(1))
+        return add_bounds(b, (bound_neg(f), bound_neg(f)))
     end
-    return nothing
+    return special_bounds(h, b, a.args)
 end
 
-function constant_bounds(s::Sum)
+function closed_bounds(s::Sum)
     r = ratconst(s)
-    r === nothing || return constant_bounds(r)
-    acc = (BigFloat(0), BigFloat(0))
+    r === nothing || return closed_bounds(r)
+    acc = closed_bounds(zero(Q))
     for (m, c) in s.t
-        v = constant_bounds(c)
+        v = closed_bounds(c)
         v === nothing && return nothing
         for (a, e) in m.fs
-            b = constant_bounds(a)
+            b = closed_bounds(a)
             b === nothing && return nothing
             p = pow_bounds(b, e)
             p === nothing && return nothing
@@ -177,13 +231,10 @@ end
 bounds_sign((lo, hi)::ConstantBounds) = lo > 0 ? 1 : hi < 0 ? -1 : lo == hi == 0 ? 0 : nothing
 
 function refine_bounds(f, s::Sum)
-    b = constant_bounds(s)
+    bits = bounds_precision()
+    b = constant_bounds(s, bits)
     b !== nothing && f(b) && return b
-    # Scoped precision changes are local to this task starting with Julia 1.12.
-    if VERSION >= v"1.12" && precision(BigFloat) < 512
-        return setprecision(() -> constant_bounds(s), BigFloat, 512)
-    end
-    return b
+    return bits < 512 ? constant_bounds(s, 512) : b
 end
 
 surely_free(h) = !(h isa Number)
