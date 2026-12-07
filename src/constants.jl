@@ -50,6 +50,11 @@ function float_value(expr)
     return op(args...)
 end
 
+# Some supported versions of `substitute` evaluate constant subterms, so exclude those from
+# the substitution.
+substitute_keeping_constants(expr, var, value) =
+    SymbolicUtils.substitute(expr, Dict(var => value); filterer = !is_constant)
+
 function exact_exp(value, ::Type{T}) where {T}
     value isa Real && isfinite(value) || return exp(value)
     return iszero(value) ? 1 : exp(SymbolicUtils.Const{T}(value))

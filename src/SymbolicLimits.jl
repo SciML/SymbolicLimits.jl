@@ -67,7 +67,7 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
                 result = irrational_limit_inf(expr, var, h)
                 result === nothing || return result
             end
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => -var)), var)
+            limit_inf(substitute_keeping_constants(expr, var, -var), var)
         else
             side ∈ (:left, _AUTO) ||
                 throw(ArgumentError("Cannot take limit on the $side side of Inf"))
@@ -80,14 +80,14 @@ function limit(expr::BasicSymbolic, var::BasicSymbolic, h, side::Symbol)
         end
     else
         if side == :left
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var)
+            limit_inf(substitute_keeping_constants(expr, var, h - 1 / var), var)
         elseif side == :right
-            limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var)
+            limit_inf(substitute_keeping_constants(expr, var, h + 1 / var), var)
         else
             @assert side ∈ (:both, _AUTO)
             assumptions = LimitAssumptions(has_uncertain_float(expr) || has_uncertain_float(h))
-            left = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h - 1 / var)), var, assumptions)
-            right = limit_inf(SymbolicUtils.substitute(expr, Dict(var => h + 1 / var)), var, assumptions)
+            left = limit_inf(substitute_keeping_constants(expr, var, h - 1 / var), var, assumptions)
+            right = limit_inf(substitute_keeping_constants(expr, var, h + 1 / var), var, assumptions)
             limits_equal(left, right, assumptions) ||
                 throw(ArgumentError("The left sided limit ($left) and right sided limit ($right) are not equal"))
             limit_value(right, expr, assumptions.float_zero), assumptions.recorded
