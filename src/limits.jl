@@ -102,9 +102,16 @@ end
 struct LimitAssumptions
     recorded::Set{Any}
     zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Bool}}
+    # (expr, x) => (limit, sign). A hit records nothing, so `recorded` must only grow.
+    signed_cache::IdDict{Tuple{BasicSymbolic, BasicSymbolic}, Tuple{Any, Any}}
 end
 
-LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}())
+function LimitAssumptions()
+    return LimitAssumptions(
+        Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}(),
+        IdDict{Tuple{BasicSymbolic, BasicSymbolic}, Tuple{Any, Any}}()
+    )
+end
 function Base.push!(assumptions::LimitAssumptions, condition)
     push!(assumptions.recorded, condition)
     return assumptions
@@ -223,6 +230,18 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
     @assert symtype(x) <: Field || Field <: symtype(x)
     expr === x && return (Inf, 1)
     isconstant(expr) && return signed_limit_inf(unwrap_const(expr), x, assumptions)
+    return signed_limit_result(expr, x, assumptions)
+end
+
+signed_limit_result(expr, x, assumptions) = gruntz_signed_limit(expr, x, assumptions)
+function signed_limit_result(expr, x, assumptions::LimitAssumptions)
+    return get!(
+        () -> gruntz_signed_limit(expr, x, assumptions), assumptions.signed_cache, (expr, x)
+    )
+end
+
+function gruntz_signed_limit(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptions) where {T}
+    Field = symtype(expr)
     if issym(x) && is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
         arg = only(arguments(expr))
         if iscall(arg) && operation(arg) === log
