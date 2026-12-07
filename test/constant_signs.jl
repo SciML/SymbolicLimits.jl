@@ -46,8 +46,10 @@ end
     @test isequal(limit(a * c + 1 / x, x, Inf)[1], a * c)
 end
 
-@testset "Integer-valued floats are exact" begin
+@testset "Short binary floats are exact" begin
     @test limit(x * (l1 - l2 - 3.0), x, Inf)[1] == -Inf
+    # `c / 2` written with floats.
+    @test limit(x * (0.5 * l1 - 0.5 * l2 - 1.5), x, Inf)[1] == -Inf
     d = L(1 + E(3.0)) - L(1 + E(-3.0) + E(-200.0)) - 3
     @test limit(x * d, x, Inf)[1] == -Inf
 end
@@ -68,7 +70,8 @@ end
     # Zero, but not provably so by the rules used here.
     @test_throws "Cannot determine the sign" limit(x * (L(6) - L(2) - L(3)), x, Inf)
     @test_throws "Cannot determine the sign" limit((L(6) - L(2) - L(3)) / x, x, 0, :right)
-    # `c / 2` written with fractional floats: its Float64 sum has the opposite sign.
-    @test_throws "Cannot determine the sign" limit(x * (0.5 * l1 - 0.5 * l2 - 1.5), x, Inf)
+    # Positive, but `1 + exp(-40)` rounds to 1, so with the rounded float `1.0e-30` the
+    # floating-point value is negative.
+    @test_throws "Cannot determine the sign" limit(x * (L(1 + E(-40)) - 1.0e-30), x, Inf)
     @test_throws DomainError limit(x * L(L(1 // 2)), x, Inf)
 end

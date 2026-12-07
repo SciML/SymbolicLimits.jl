@@ -21,12 +21,12 @@ function is_constant(expr::BasicSymbolic)
     return any(f -> f === op, (+, -, *, /, ^, exp, log)) && all(is_constant, arguments(expr))
 end
 
-# A floating-point number with a fractional part may be a rounded value, such as a `log(2)`
-# that Julia already evaluated or the quotient `1/3`. Integer-valued floats are taken as
-# exact.
+# A float that is an integer multiple of 2^-20, such as 3.0 or 0.5, is taken as exact. Other
+# floats may be rounded values, such as a `log(2)` that Julia already evaluated or `1/3`.
 function has_rounded_float(expr)
     value = unwrap_const(expr)
-    value isa BasicSymbolic || return value isa AbstractFloat && !isinteger(value)
+    value isa BasicSymbolic ||
+        return value isa AbstractFloat && !isinteger(ldexp(value, 20))
     return iscall(value) && any(has_rounded_float, arguments(value))
 end
 
@@ -37,6 +37,8 @@ function float_value(expr)
     args = map(float_value, arguments(value))
     op === (/) && return args[1] / args[2]
     op === (^) && args[1] isa Integer && args[2] < 0 && return float(args[1])^args[2]
+    # The stored order of terms varies between Julia versions; fix the order of rounding.
+    (op === (+) || op === (*)) && return reduce(op, sort!(args; by = a -> (abs(a), a)))
     return op(args...)
 end
 
@@ -198,9 +200,8 @@ end
 
 Return the sign of the constant `c`, or `nothing` if it cannot be determined.
 
-A constant containing a float with a fractional part, which may be a rounded value, is also
-zero when it evaluates to zero in floating-point arithmetic. Otherwise its floating-point
-and certified signs must agree.
+A constant containing a possibly rounded float is also zero when it evaluates to zero in
+floating-point arithmetic. Otherwise its floating-point and certified signs must agree.
 """
 function constant_sign(c)
     value = unwrap_const(c)
