@@ -1,7 +1,7 @@
-# Numeric constants such as `log(1 + exp(3)) - 3` are not evaluated while a limit is
-# computed. Their zero tests and signs come from `BigFloat` enclosures of increasing
-# precision or from an algebraic proof of zero. When neither settles the question the answer
-# is "unknown", and a computation that depends on it throws instead of guessing.
+# `exp` and `log` of numeric constants are not evaluated while a limit is computed. Zero
+# tests and signs of constants such as `log(1 + exp(3)) - 3` come from `BigFloat` enclosures
+# of increasing precision or from an algebraic proof of zero. When neither settles the
+# question the answer is "unknown", and a computation that depends on it throws.
 
 const CONSTANT_PRECISIONS = (128, 512, 2048, 8192)
 
@@ -21,13 +21,21 @@ function is_constant(expr::BasicSymbolic)
     return any(f -> f === op, (+, -, *, /, ^, exp, log)) && all(is_constant, arguments(expr))
 end
 
-# A float that is an integer multiple of 2^-20, such as 3.0 or 0.5, is taken as exact. Other
-# floats may be rounded values, such as a `log(2)` that Julia already evaluated or `1/3`.
-function has_rounded_float(expr)
+# A float is read as a fraction if it is the nearest float to one with a denominator of at
+# most 10^6, as 0.5, 0.1 and the series coefficient 1/3 are. Any other float is uncertain: it
+# may be a rounded value, such as a `log(2)` that Julia already evaluated.
+simple_fraction(value) = nothing
+function simple_fraction(value::Union{Float16, Float32, Float64})
+    isfinite(value) || return nothing
+    q = rationalize(BigInt, value)
+    return denominator(q) <= 10^6 && oftype(value, q) == value ? q : nothing
+end
+
+function has_uncertain_float(expr)
     value = unwrap_const(expr)
     value isa BasicSymbolic ||
-        return value isa AbstractFloat && !isinteger(ldexp(value, 20))
-    return iscall(value) && any(has_rounded_float, arguments(value))
+        return value isa Union{Float16, Float32, Float64} && simple_fraction(value) === nothing
+    return iscall(value) && any(has_uncertain_float, arguments(value))
 end
 
 function float_value(expr)
@@ -93,21 +101,31 @@ function integer_power_enclosure(a, n::Integer)
     return straddles_zero && iseven(n) ? (zero(BigFloat), bounds[2]) : bounds
 end
 
-enclose(value) = nothing
-function enclose(value::Union{Integer, AbstractFloat, Irrational{:π}, Irrational{:ℯ}})
+# With `widen = true`, an uncertain float `v` stands for any number within a relative
+# distance of 2^(13 - precision(v)) of it, which is 2^-40 for `Float64`.
+enclose(value, widen::Bool) = nothing
+function enclose(value::Union{Integer, Irrational{:π}, Irrational{:ℯ}}, widen::Bool)
     x = BigFloat(value)
     return outward(x, x)
 end
-function enclose(value::Rational)
-    num, den = enclose(numerator(value)), enclose(denominator(value))
+function enclose(value::Rational, widen::Bool)
+    num, den = enclose(numerator(value), widen), enclose(denominator(value), widen)
     return div_enclosures(num, den)
 end
-function enclose(expr::BasicSymbolic)
+function enclose(value::AbstractFloat, widen::Bool)
+    q = simple_fraction(value)
+    q === nothing || return enclose(q, widen)
+    x = BigFloat(value)
+    uncertain = widen && value isa Union{Float16, Float32, Float64}
+    margin = uncertain ? abs(x) * ldexp(big(1.0), 13 - precision(value)) : zero(x)
+    return outward(x - margin, x + margin)
+end
+function enclose(expr::BasicSymbolic, widen::Bool)
     value = unwrap_const(expr)
-    value === expr || return enclose(value)
+    value === expr || return enclose(value, widen)
     op = operation(expr)
     args = arguments(expr)
-    bounds = map(enclose, args)
+    bounds = map(a -> enclose(a, widen), args)
     any(isnothing, bounds) && return nothing
     if op === (+) || op === (*)
         combine = op === (+) ? add_enclosures : mul_enclosures
@@ -138,7 +156,9 @@ function enclose(expr::BasicSymbolic)
     return product === nothing ? nothing : exp_enclosure(product)
 end
 
-enclose(value, bits::Int) = setprecision(() -> enclose(value), BigFloat, bits)
+function enclose(value, bits::Int, widen::Bool)
+    return setprecision(() -> enclose(value, widen), BigFloat, bits)
+end
 
 """
     abstract_constants(expr, atoms, T, exact)
@@ -146,7 +166,7 @@ enclose(value, bits::Int) = setprecision(() -> enclose(value), BigFloat, bits)
 Replace constant `exp` and `log` calls in `expr` by opaque symbols, recorded in `atoms`, so
 that algebraic simplification cannot evaluate and round them. `exp` of a rational number is
 written as a power of the symbol for `ℯ`. With `exact = true`, arithmetic is also exact:
-floating-point numbers are replaced by the rationals they represent.
+floating-point numbers are replaced by rationals.
 """
 function abstract_constants(expr, atoms, ::Type{T}, exact) where {T}
     value = unwrap_const(expr)
@@ -154,8 +174,8 @@ function abstract_constants(expr, atoms, ::Type{T}, exact) where {T}
     if !(value isa BasicSymbolic)
         value === ℯ && return atom((exp, 1))
         value isa AbstractIrrational && return atom(value)
-        return exact && value isa AbstractFloat && isfinite(value) ?
-            Rational{BigInt}(value) : value
+        exact && value isa AbstractFloat && isfinite(value) || return value
+        return @something simple_fraction(value) Rational{BigInt}(value)
     end
     iscall(value) || return value
     op = operation(value)
@@ -185,7 +205,7 @@ end
 
 function certified_sign(expr::BasicSymbolic)
     for bits in CONSTANT_PRECISIONS
-        bounds = enclose(expr, bits)
+        bounds = enclose(expr, bits, true)
         bounds === nothing && continue
         bounds[1] > 0 && return 1
         bounds[2] < 0 && return -1
@@ -196,37 +216,38 @@ function certified_sign(expr::BasicSymbolic)
 end
 
 """
-    constant_sign(c)
+    constant_sign(c, float_zero)
 
 Return the sign of the constant `c`, or `nothing` if it cannot be determined.
 
-A constant containing a possibly rounded float is also zero when it evaluates to zero in
-floating-point arithmetic. Otherwise its floating-point and certified signs must agree.
+`float_zero` is `true` when the input of `limit` contains an uncertain float. A constant
+whose sign depends on such a float is then taken to be zero if it evaluates to zero in
+floating-point arithmetic, as `log(2) - 0.6931471805599453` does.
 """
-function constant_sign(c)
+function constant_sign(c, float_zero)
     value = unwrap_const(c)
     value isa BasicSymbolic || return sign(value)
-    has_rounded_float(value) || return certified_sign(value)
-    approximation = float_value(value)
-    iszero(approximation) && return 0
     s = certified_sign(value)
-    return s == sign(approximation) ? s : nothing
+    s === nothing && float_zero && has_uncertain_float(value) &&
+        iszero(float_value(value)) && return 0
+    return s
 end
 
 function throw_undetermined_sign(c)
     return error(
         "Cannot determine the sign of the constant $c, so the limit cannot be computed \
         reliably. It was not distinguished from zero with $(last(CONSTANT_PRECISIONS))-bit \
-        arithmetic, or its floating-point value has a different sign."
+        arithmetic, within the rounding uncertainty of any floating-point numbers in it."
     )
 end
 
-determined_sign(c) = @something constant_sign(c) throw_undetermined_sign(c)
+determined_sign(c, float_zero) =
+    @something constant_sign(c, float_zero) throw_undetermined_sign(c)
 
-function constant_value(c::BasicSymbolic)
-    has_rounded_float(c) && iszero(float_value(c)) && return 0.0
+function constant_value(c::BasicSymbolic, float_zero)
+    constant_sign(c, float_zero) == 0 && return 0.0
     for bits in CONSTANT_PRECISIONS
-        bounds = enclose(c, bits)
+        bounds = enclose(c, bits, false)
         bounds === nothing && continue
         lo, hi = Float64(bounds[1]), Float64(bounds[2])
         lo == hi && return iszero(lo) ? 0.0 : lo
@@ -237,8 +258,8 @@ end
 # Convert a constant limit value to floating point. A value that still depends on symbols is
 # left exact (rounding its constants one by one could destroy a cancellation between them),
 # as is an `input` that does not depend on the limit variable.
-function limit_value(value, input)
+function limit_value(value, input, float_zero)
     value isa BasicSymbolic && !isequal(value, input) && is_constant(value) || return value
     constant = unwrap_const(value)
-    return constant isa BasicSymbolic ? constant_value(constant) : constant
+    return constant isa BasicSymbolic ? constant_value(constant, float_zero) : constant
 end

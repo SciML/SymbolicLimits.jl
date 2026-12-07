@@ -104,9 +104,13 @@ end
 struct LimitAssumptions
     recorded::Set{Any}
     zero_cache::IdDict{BasicSymbolic, Tuple{Bool, Bool}}
+    float_zero::Bool # see `constant_sign`
 end
 
-LimitAssumptions() = LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}())
+LimitAssumptions(float_zero = false) =
+    LimitAssumptions(Set{Any}(), IdDict{BasicSymbolic, Tuple{Bool, Bool}}(), float_zero)
+allows_float_zero(assumptions) = false
+allows_float_zero(assumptions::LimitAssumptions) = assumptions.float_zero
 function Base.push!(assumptions::LimitAssumptions, condition)
     push!(assumptions.recorded, condition)
     return assumptions
@@ -143,8 +147,9 @@ A tuple `(value, assumptions)`, where `assumptions` records the propositions use
 zero-equivalence heuristic.
 """
 function limit_inf(expr, x::BasicSymbolic)
-    assumptions = LimitAssumptions()
-    return limit_value(limit_inf(expr, x, assumptions), expr), assumptions.recorded
+    assumptions = LimitAssumptions(has_uncertain_float(expr))
+    value = limit_inf(expr, x, assumptions)
+    return limit_value(value, expr, assumptions.float_zero), assumptions.recorded
 end
 
 limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =
@@ -239,7 +244,10 @@ function signed_limit_inf(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptio
         end
     end
     Ω = most_rapidly_varying_subexpressions(expr, x, assumptions)
-    isempty(Ω) && return (expr, is_constant(expr) ? constant_sign(expr) : sign(expr))
+    if isempty(Ω)
+        is_constant(expr) || return (expr, sign(expr))
+        return (expr, constant_sign(expr, allows_float_zero(assumptions)))
+    end
     ω_val = last(Ω)
     ω_sym = SymbolicUtils.Sym{T}(Symbol(:ω, gensym()); type = Field)
 
@@ -523,13 +531,16 @@ function compare_variance_rapidity(expr1, expr2, x, assumptions)
     # isinf(lim) && return 1
 
     lim = signed_limit_inf(_log(expr1) / _log(expr2), x, assumptions)[1]
-    is_zero_limit(lim) && return -1
+    is_zero_limit(lim, assumptions) && return -1
     is_finite_limit(lim) && return 0
     isinf(lim) && return 1
     error("Unexpected limit_inf result: $lim") # e.g. if it depends on other variables?
 end
 
-is_zero_limit(lim) = is_constant(lim) ? determined_sign(lim) == 0 : isknownzero(lim)
+function is_zero_limit(lim, assumptions)
+    is_constant(lim) || return isknownzero(lim)
+    return determined_sign(lim, allows_float_zero(assumptions)) == 0
+end
 is_finite_limit(lim) = is_constant(lim) || isfinite(lim)
 
 function mrv_join(x, assumptions)
@@ -586,7 +597,7 @@ function rewrite(
     s = only(arguments(expr))
     t = h
     c = signed_limit_inf(s / t, x, assumptions)[1]
-    @assert is_finite_limit(c) && !is_zero_limit(c)
+    @assert is_finite_limit(c) && !is_zero_limit(c, assumptions)
     return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
 end
 
@@ -902,13 +913,15 @@ end
 
 zero_equivalence_result(expr, assumptions) = zero_equivalence_result(expr)
 function zero_equivalence_result(expr::BasicSymbolic, assumptions::LimitAssumptions)
-    return get!(() -> zero_equivalence_result(expr), assumptions.zero_cache, expr)
+    return get!(assumptions.zero_cache, expr) do
+        zero_equivalence_result(expr; assumptions.float_zero)
+    end
 end
 
-function zero_equivalence_result(expr)
+function zero_equivalence_result(expr; float_zero = false)
     simplified = strong_log_exp_simplify(expr)
     res = if is_constant(simplified)
-        determined_sign(simplified) == 0
+        determined_sign(simplified, float_zero) == 0
     else
         isknownzero(simplify(abstract_if_symbolic(simplified), expand = true))
     end
