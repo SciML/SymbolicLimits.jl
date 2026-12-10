@@ -240,8 +240,45 @@ function signed_limit_result(expr, x, assumptions::LimitAssumptions)
     )
 end
 
+
+"""
+    unwrap_variable_identity(expr, x)
+
+Replace a unary `identity` term whose argument holds `x` with that argument.
+
+`identity` does not change a limit, but it is a call that the series expansion in
+`get_series_term` does not implement, so `identity(exp(-x)) / exp(-x)` threw
+`Not implemented: identity` instead of answering 1. A term that wraps a constant is left
+alone: `identity(pi)` is how an irrational constant is spelled, and
+`irrational_limit_inf` and `has_wrapped_irrational` rely on that shape.
+"""
+depends_on(expr, x) = isequal(expr, x)
+function depends_on(expr::BasicSymbolic, x)
+    isequal(expr, x) && return true
+    iscall(expr) || return false
+    return any(arg -> depends_on(arg, x), arguments(expr))
+end
+
+unwrap_variable_identity(expr, x) = expr
+function unwrap_variable_identity(expr::BasicSymbolic{T}, x) where {T}
+    Field = symtype(expr)
+    return recursive(expr) do f, ex
+        symtype(ex) === Field || return ex
+        iscall(ex) || return ex
+        if operation(ex) === identity
+            args = arguments(ex)
+            if length(args) == 1 && depends_on(only(args), x)
+                return f(only(args))
+            end
+            return ex
+        end
+        operation(ex)(f.(arguments(ex))...)
+    end
+end
+
 function gruntz_signed_limit(expr::BasicSymbolic{T}, x::BasicSymbolic{T}, assumptions) where {T}
     Field = symtype(expr)
+    expr = unwrap_variable_identity(expr, x)
     if issym(x) && is_exp(expr) && (symtype(x) === Number || symtype(x) === Real)
         arg = only(arguments(expr))
         if iscall(arg) && operation(arg) === log
