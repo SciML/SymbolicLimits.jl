@@ -5,6 +5,8 @@ const _GRUNTZ_SYMBOLS = ScopedValue{Dict{BasicSymbolic, Int}}()
 const _RealDomain = Tuple{BasicSymbolic, Union{Function, Rational{Int}, BasicSymbolic}}
 const _RESTRICTED_INVERSES = (asin, acos, atanh, acosh, asec, acsc, asech, acoth, acsch)
 
+isconstant(t::BasicSymbolic) = !issym(t) && !iscall(t)
+
 # Keep SymbolicUtils symbols distinct from the constants and internal variables that
 # the generic Gruntz front end otherwise identifies by their printed names.
 function Gruntz.leafatom(t::BasicSymbolic)
@@ -134,7 +136,13 @@ end
 
 function _approach_sign(a, xa, approach)
     substituted = Gruntz.subs_atoms(a, atom -> atom == xa ? approach : nothing)
-    return Gruntz.sgn(Gruntz.resolve_piecewise(substituted, xa), xa)
+    resolved = Gruntz.resolve_piecewise(substituted, xa)
+    return try
+        Gruntz.sgn(resolved, xa)
+    catch err
+        (err isa Gruntz.GruntzError && err.kind === :fail && err.msg == Gruntz.OSC_MSG) || rethrow()
+        Gruntz.oscillatory_domain_sign(resolved, xa)
+    end
 end
 
 function _nonnegative_exponent(exponent, xa, approach)

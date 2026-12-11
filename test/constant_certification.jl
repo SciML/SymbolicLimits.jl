@@ -1,11 +1,10 @@
-import SymbolicLimits: SymbolicLimits
+import SymbolicLimits: SymbolicLimits, limit
 using SpecialFunctions: besselk
 using SymbolicUtils: @syms
 using TermInterface: maketerm
 using Test
 
 const G = SymbolicLimits.Gruntz
-limit(args...) = SymbolicLimits.limit(args...; gruntz = true)
 @syms x::Real
 exact(f, args...) = maketerm(typeof(x), f, Any[args...], nothing)
 
