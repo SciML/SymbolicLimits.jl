@@ -67,6 +67,13 @@ end
 
 bound_abs(x::BigFloat) = signbit(x) ? bound_neg(x) : x
 
+struct NumericCache
+    precision::Int
+    rounding::RoundingMode
+    atoms::Dict{Atom, ConstantBounds}
+end
+NumericCache() = NumericCache(bounds_precision(), rounding(BigFloat), Dict{Atom, ConstantBounds}())
+
 # MPFR rounds each primitive to an adjacent representable number. Stepping
 # outward also encloses the exact result at underflow and overflow.
 lower(x::BigFloat) = prevfloat(x)
@@ -139,6 +146,20 @@ function lipschitz_bounds(f, (lo, hi)::ConstantBounds)
 end
 
 function closed_bounds(a::Atom)
+    cache = CONTEXT[].numeric_cache
+    if cache !== nothing && cache.precision == bounds_precision() &&
+            cache.rounding === rounding(BigFloat) && a.kind !== :leaf &&
+            all(u -> ratconst(u::Sum) !== nothing, a.args)
+        bounds = get(cache.atoms, a, nothing)
+        bounds === nothing || return bounds
+        bounds = evaluate_atom_bounds(a)
+        bounds === nothing || (cache.atoms[a] = bounds)
+        return bounds
+    end
+    return evaluate_atom_bounds(a)
+end
+
+function evaluate_atom_bounds(a::Atom)
     if a.kind === :leaf
         h = a.head
         if h === Base.MathConstants.golden

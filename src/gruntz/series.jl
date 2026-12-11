@@ -49,15 +49,17 @@ function Ex(q::Q, r::Sum)
     return Ex(q, r, skey(r))
 end
 israt(a::Ex) = a.rkey == "0"
-Base.:(==)(a::Ex, b::Ex) = a.q == b.q && a.rkey == b.rkey
+Base.:(==)(a::Ex, b::Ex) = a.q == b.q && a.r == b.r
 Base.hash(a::Ex, h::UInt) = hash(a.q, hash(a.rkey, h))
 Base.:+(a::Ex, b::Ex) = israt(a) && israt(b) ? Ex(a.q + b.q) : Ex(a.q + b.q, addS(a.r, b.r))
 Base.:-(a::Ex) = israt(a) ? Ex(-a.q) : Ex(-a.q, negS(a.r))
 Base.:-(a::Ex, b::Ex) = a + (-b)
 Base.:*(a::Ex, q::Q) = israt(a) ? Ex(a.q * q) : Ex(a.q * q, scaleS(a.r, q))
+const HALF_HUGE = HUGE / 2
+
 # The precision marker HUGE (an exact series) dominates any parameter in an exponent
 function Base.isless(a::Ex, b::Ex)
-    return (israt(a) && israt(b)) || abs(a.q - b.q) >= HUGE / 2 ? a.q < b.q :
+    return (israt(a) && israt(b)) || abs(a.q - b.q) >= HALF_HUGE ? a.q < b.q :
         (a != b && csign(subS(toS(b), toS(a))) > 0)
 end
 Base.iszero(a::Ex) = israt(a) && iszero(a.q)
@@ -99,7 +101,7 @@ const HUGE_P = Prec(HUGE_EX)
 # exact: no bound, or only a shifted HUGE_EX (w^-1 is exact to HUGE - 1)
 # (HUGE dominates a parameter or an irrational exponent: an exact series times w^r,
 # r = log(3)/log(2), is exact)
-isexact(p::Prec) = all(b -> b.q > HUGE / 2, p.bs)
+isexact(p::Prec) = all(b -> b.q > HALF_HUGE, p.bs)
 
 struct PS
     c::Dict{Ex, Sum}   # exponent -> nonzero coefficient (an x-expression)
@@ -947,9 +949,9 @@ function numzero(s::Sum, x::Atom)
         return z
     end
     CONTEXT[].cases || return false
-    groups = Dict{String, Sum}()
+    groups = Dict{Mono, Sum}()
     for (m, c) in s.t
-        k = Mono(filter(p -> hasleaf(p.first, x.key), m.fs)).key
+        k = Mono(filter(p -> hasleaf(p.first, x.key), m.fs))
         groups[k] = addS(get(groups, k, zeroS()), monoS(Mono(filter(p -> !hasleaf(p.first, x.key), m.fs)), c))
     end
     zs = [zerostate(g) for g in values(groups)]

@@ -372,7 +372,7 @@ function with_oscillation_bounds(analyze, e::Sum, x::Atom)
     end
     for k in (2, 4)
         e2 = expand_dominated(e, x, k)
-        skey(e2) == skey(e) && break
+        e2 == e && break
         try
             return analyze(e2, x)
         catch err

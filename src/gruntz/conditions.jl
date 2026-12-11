@@ -45,11 +45,12 @@ struct Context
     subst::Dict{String, Sum}       # parameter key => value
     cases::Bool                   # splitting into cases (`gruntz_cases`)
     x::Atom                       # the limit variable
-    sign_cache::Union{Nothing, Dict{Tuple{String, Bool}, Vector{Int}}}   # possible signs
-    limit_cache::Union{Nothing, Dict{Tuple{String, String}, Any}}        # `limitinf` results
+    sign_cache::Union{Nothing, Dict{Tuple{Sum, Bool}, Vector{Int}}}   # possible signs
+    numeric_cache::Union{Nothing, NumericCache}
+    limit_cache::Union{Nothing, Dict{Tuple{Sum, String}, Union{Sum, Infinity}}}        # `limitinf` results
 end
 # outside `with_context` (converting `signs`): no conditions, and no cache to share
-const CONTEXT = ScopedValue(Context(Cond[], Dict{String, Sum}(), false, WLEAF, nothing, nothing))
+const CONTEXT = ScopedValue(Context(Cond[], Dict{String, Sum}(), false, WLEAF, nothing, nothing, nothing))
 
 # The sign of the constant `c` is needed; `possible` are the signs the context
 # allows. For a zero test (`zerotest`) only whether c is zero matters.
@@ -291,7 +292,7 @@ function clear_factors(s::Sum)
 end
 
 known_nonzero(s::Sum) =
-    (k = skey(normcond(s, :!=).c); any(cd -> cd.rel === :!= && skey(cd.c) == k, CONTEXT[].conds))
+    (k = normcond(s, :!=).c; any(cd -> cd.rel === :!= && cd.c == k, CONTEXT[].conds))
 
 # The signs of the constant `s` that the context allows. With `facts`, the signs of
 # products and functions of parameters (a*b, 1/a, log(a)) are derived from their
@@ -299,7 +300,7 @@ known_nonzero(s::Sum) =
 function possible_signs(s::Sum; facts::Bool = true)
     cache = CONTEXT[].sign_cache
     cache === nothing && return _possible_signs(s, facts)
-    k = (skey(s), facts)
+    k = (s, facts)
     haskey(cache, k) && return copy(cache[k])
     # a re-entrant call for s, from the signs of its factors or atoms (see `atom_sign`),
     # finds every sign possible instead of recursing without end
@@ -315,7 +316,7 @@ function possible_signs(s::Sum; facts::Bool = true)
 end
 function _possible_signs(s::Sum, facts::Bool)
     s2 = ratsimp(s)            # a rational function in lowest terms (see `ratsimp`)
-    skey(s2) == skey(s) || return possible_signs(s2; facts = facts)
+    s2 == s || return possible_signs(s2; facts = facts)
     if facts
         s2, σ = clear_factors(s)
         σ == 1 || return sort!([-p for p in possible_signs(s2)])
@@ -865,8 +866,8 @@ end
 with_context(g, ctx::Vector{Cond}, sub::Dict{String, Sum}, cases::Bool, x::Atom) =
     with(
     g, CONTEXT => Context(
-        ctx, sub, cases, x, Dict{Tuple{String, Bool}, Vector{Int}}(),
-        Dict{Tuple{String, String}, Any}()
+        ctx, sub, cases, x, Dict{Tuple{Sum, Bool}, Vector{Int}}(), NumericCache(),
+        Dict{Tuple{Sum, String}, Union{Sum, Infinity}}()
     )
 )
 
@@ -932,7 +933,7 @@ function solve_zero_cond(c::Sum)
         # parameters in denominators (nonzero there) and factors of known sign cleared:
         # 2C/M1 + 2C/M2 = 0 as M1 + M2 = 0
         c2 = clear_factors(clear_denoms(c))[1]
-        skey(c2) == skey(c) || return solve_zero_cond(c2)
+        c2 == c || return solve_zero_cond(c2)
         # p^n r = 0 with r nonzero in the context as p = 0: (M1 + M2) a² = 0, M1 + M2 > 0
         p = common_param(c)
         if p !== nothing
