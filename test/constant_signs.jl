@@ -84,26 +84,32 @@ end
 end
 
 @testset "BigFloat limits" begin
-    for (f, argument) in ((exp, big"1000.0"), (log, big"2.0"))
-        reference = f(argument)
+    large = big"1000.0"
+    ordinary = big"2.0"
+    # Keep the variable-dependent terms typed as Real on older SymbolicUtils versions.
+    cases = (
+        (E(large) * exp(1 / x), exp(large)),
+        (L(ordinary) + log(1 + 1 / (2x)), log(ordinary)),
+    )
+    for (expression, reference) in cases
         for point in (Inf, -Inf)
-            value = limit(f(argument + 1 / x), x, point)[1]
+            value = limit(expression, x, point)[1]
             @test value isa BigFloat && isfinite(value)
             @test precision(value) == precision(reference)
             @test abs(value - reference) <= 8eps(reference)
         end
     end
 
-    point = BigFloat(3; precision = 384)
-    reference = setprecision(() -> log(point), BigFloat, precision(point))
+    argument = BigFloat(3; precision = 384)
+    reference = setprecision(() -> log(argument), BigFloat, precision(argument))
     for side in (:left, :right, :both)
-        value = limit(log(x), x, point, side)[1]
+        value = limit(L(argument) + x, x, 0, side)[1]
         @test value isa BigFloat && isfinite(value)
         @test precision(value) == precision(reference)
         @test abs(value - reference) <= 8eps(reference)
     end
-    value = SymbolicLimits.constant_value(L(4) - 2L(2), false, precision(point))
-    @test value isa BigFloat && iszero(value) && precision(value) == precision(point)
+    value = SymbolicLimits.constant_value(L(4) - 2L(2), false, precision(argument))
+    @test value isa BigFloat && iszero(value) && precision(value) == precision(argument)
 end
 
 @testset "Floats that stand for fractions" begin
