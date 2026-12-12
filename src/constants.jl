@@ -3,6 +3,9 @@
 # of increasing precision or from an algebraic proof of zero. When neither settles the
 # question the answer is "unknown", and a computation that depends on it throws.
 
+using GMP_jll: libgmp
+using MPFR_jll: libmpfr
+
 const CONSTANT_PRECISIONS = (128, 512, 2048, 8192)
 
 """
@@ -29,14 +32,14 @@ function simple_fraction(value::Union{Float16, Float32, Float64})
     isfinite(value) || return nothing
     q = rationalize(BigInt, value)
     denominator(q) <= 10^6 || return nothing
-    offset = q - Rational{BigInt}(value)
+    exact = Rational{BigInt}(value)
+    offset = q - exact
     iszero(offset) && return q
     neighbor = offset < 0 ? prevfloat(value) : nextfloat(value)
     step = Rational{BigInt}(abs(neighbor - value))
     distance = 2abs(offset)
     distance < step && return q
-    even = iseven(reinterpret(Base.uinttype(typeof(value)), value))
-    return distance == step && even ? q : nothing
+    return distance == step && iseven(numerator(exact / step)) ? q : nothing
 end
 
 function has_uncertain_float(expr)
@@ -74,14 +77,17 @@ function exact_log(value, ::Type{T}) where {T}
     return isone(v) ? 0 : log(SymbolicUtils.Const{T}(v))
 end
 
-# MPFR rounds each endpoint at the precision of its destination.
+# MPFR rounds at the destination precision, with 2 for up and 3 for down.
+mpfr_rounding(::typeof(RoundUp)) = Cint(2)
+mpfr_rounding(::typeof(RoundDown)) = Cint(3)
+
 for op in (:neg, :exp, :log)
     @eval function mpfr_endpoint(::Val{$(QuoteNode(op))}, bits, rounding, input::BigFloat)
         result = BigFloat(; precision = bits)
         ccall(
-            ($(QuoteNode(Symbol(:mpfr_, op))), Base.MPFR.libmpfr), Cint,
-            (Ref{BigFloat}, Ref{BigFloat}, Base.MPFR.MPFRRoundingMode),
-            result, input, convert(Base.MPFR.MPFRRoundingMode, rounding)
+            ($(QuoteNode(Symbol(:mpfr_, op))), libmpfr), Cint,
+            (Ref{BigFloat}, Ref{BigFloat}, Cint),
+            result, input, mpfr_rounding(rounding)
         )
         return result
     end
@@ -91,9 +97,9 @@ for (op, operand_type) in ((:add, BigFloat), (:sub, BigFloat), (:mul, BigFloat),
     @eval function mpfr_endpoint(::Val{$(QuoteNode(op))}, bits, rounding, a::BigFloat, b::$operand_type)
         result = BigFloat(; precision = bits)
         ccall(
-            ($(QuoteNode(Symbol(:mpfr_, op))), Base.MPFR.libmpfr), Cint,
-            (Ref{BigFloat}, Ref{BigFloat}, Ref{$operand_type}, Base.MPFR.MPFRRoundingMode),
-            result, a, b, convert(Base.MPFR.MPFRRoundingMode, rounding)
+            ($(QuoteNode(Symbol(:mpfr_, op))), libmpfr), Cint,
+            (Ref{BigFloat}, Ref{BigFloat}, Ref{$operand_type}, Cint),
+            result, a, b, mpfr_rounding(rounding)
         )
         return result
     end
@@ -213,12 +219,12 @@ function enclose(expr::BasicSymbolic, bits, widen::Bool)
 end
 
 function primitive_power(value::BigInt)
-    ccall((:__gmpz_perfect_power_p, Base.GMP.libgmp), Cint, (Ref{BigInt},), value) == 0 &&
+    ccall((:__gmpz_perfect_power_p, libgmp), Cint, (Ref{BigInt},), value) == 0 &&
         return value, 1
     root = BigInt()
     for exponent in (ndigits(value; base = 2) - 1):-1:2
         exact = ccall(
-            (:__gmpz_root, Base.GMP.libgmp), Cint,
+            (:__gmpz_root, libgmp), Cint,
             (Ref{BigInt}, Ref{BigInt}, Culong), root, value, exponent
         )
         exact != 0 && return root, exponent
@@ -232,7 +238,7 @@ function exact_fraction(value::BigFloat)
     # Extract the stored bits before using the value in an exact zero proof.
     significand = BigInt()
     exponent = ccall(
-        (:mpfr_get_z_2exp, Base.MPFR.libmpfr), Clong,
+        (:mpfr_get_z_2exp, libmpfr), Clong,
         (Ref{BigInt}, Ref{BigFloat}), significand, value
     )
     return exponent < 0 ? significand // (BigInt(1) << -exponent) :
