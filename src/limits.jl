@@ -152,10 +152,10 @@ Compute the one-sided limit of `expr` as `x` approaches positive infinity.
 A tuple `(value, assumptions)`, where `assumptions` records the propositions used by the
 zero-equivalence heuristic.
 """
-function limit_inf(expr, x::BasicSymbolic)
+function limit_inf(expr, x::BasicSymbolic; input = expr, point = nothing)
     assumptions = LimitAssumptions(has_uncertain_float(expr))
     value = limit_inf(expr, x, assumptions)
-    return limit_value(value, expr, assumptions.float_zero), assumptions.recorded
+    return limit_value(value, input, assumptions.float_zero, point), assumptions.recorded
 end
 
 limit_inf(expr, x::BasicSymbolic, assumptions::LimitAssumptions) =

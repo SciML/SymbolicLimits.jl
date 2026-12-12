@@ -28,6 +28,43 @@ c_value = -log1p(exp(-200) / (1 + exp(-3)))
     @test limit(exp(c * x), x, Inf)[1] == 0
 end
 
+if Threads.nthreads() >= 2
+    @testset "Concurrent BigFloat precision" begin
+        expr = x * c
+        @test limit(expr, x, Inf)[1] == -Inf
+        initial = precision(BigFloat)
+        expected = BigFloat(1) / 3
+        active = Threads.Atomic{Bool}(true)
+        ready = Threads.Atomic{Bool}(false)
+        precision_matches = true
+        limits_match = true
+        Threads.@threads :static for worker in 1:2
+            if worker == 1
+                while !ready[]
+                    yield()
+                end
+                try
+                    for _ in 1:500
+                        limits_match &= limit(expr, x, Inf)[1] == -Inf
+                    end
+                finally
+                    active[] = false
+                end
+            else
+                while active[]
+                    value = BigFloat(1) / 3
+                    precision_matches &= precision(BigFloat) == initial &&
+                        precision(value) == initial && value == expected
+                    ready[] = true
+                end
+            end
+        end
+        @test limits_match
+        @test precision_matches
+        @test precision(BigFloat) == initial
+    end
+end
+
 @testset "Cancellation across series terms" begin
     @test limit(x * l1 - x * l2 - 3x, x, Inf)[1] == -Inf
     @test limit(l1 * log(x) - l2 * log(x) - 3 * log(x), x, Inf)[1] == -Inf
@@ -44,6 +81,29 @@ end
     @test limit(log(1 + c + 1 / x), x, Inf)[1] ≈ log1p(c_value)
     # Constants next to other symbols are not rounded one by one.
     @test isequal(limit(a * c + 1 / x, x, Inf)[1], a * c)
+end
+
+@testset "BigFloat limits" begin
+    for (f, argument) in ((exp, big"1000.0"), (log, big"2.0"))
+        reference = f(argument)
+        for point in (Inf, -Inf)
+            value = limit(f(argument + 1 / x), x, point)[1]
+            @test value isa BigFloat && isfinite(value)
+            @test precision(value) == precision(reference)
+            @test abs(value - reference) <= 8eps(reference)
+        end
+    end
+
+    point = BigFloat(3; precision = 384)
+    reference = setprecision(() -> log(point), BigFloat, precision(point))
+    for side in (:left, :right, :both)
+        value = limit(log(x), x, point, side)[1]
+        @test value isa BigFloat && isfinite(value)
+        @test precision(value) == precision(reference)
+        @test abs(value - reference) <= 8eps(reference)
+    end
+    value = SymbolicLimits.constant_value(L(4) - 2L(2), false, precision(point))
+    @test value isa BigFloat && iszero(value) && precision(value) == precision(point)
 end
 
 @testset "Floats that stand for fractions" begin
@@ -63,6 +123,11 @@ end
     @test limit(x * (E(3) * E(-3) - 1), x, Inf)[1] == 0
     @test limit(x * (E(1)^2 - E(2)), x, Inf)[1] == 0
     @test limit(x * (log(2 + 1 / x) - L(2)), x, Inf)[1] == 0.5
+    @test iszero(limit(x * (L(4) - 2L(2)), x, Inf)[1])
+    @test iszero(limit(x * (L(big(3)^42) - 2L(big(3)^21)), x, Inf)[1])
+    @test limit(x * (L(big(3)^42 + 1) - 42L(3)), x, Inf)[1] == Inf
+    near_power = nextfloat(BigFloat(4; precision = precision(BigFloat) + 256))
+    @test limit(x * (L(near_power) - 2L(2)), x, Inf)[1] == Inf
     # `log(2)`, `exp(1)` and `ℯ` are rounded by Julia or SymbolicUtils before `limit` sees them.
     @test limit((log(x) - log(2)) / (x - 2), x, 2)[1] == 0.5
     @test limit((exp(x) - exp(1)) / (x - 1), x, 1)[1] ≈ ℯ

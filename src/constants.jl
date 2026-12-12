@@ -28,7 +28,15 @@ simple_fraction(value) = nothing
 function simple_fraction(value::Union{Float16, Float32, Float64})
     isfinite(value) || return nothing
     q = rationalize(BigInt, value)
-    return denominator(q) <= 10^6 && oftype(value, q) == value ? q : nothing
+    denominator(q) <= 10^6 || return nothing
+    offset = q - Rational{BigInt}(value)
+    iszero(offset) && return q
+    neighbor = offset < 0 ? prevfloat(value) : nextfloat(value)
+    step = Rational{BigInt}(abs(neighbor - value))
+    distance = 2abs(offset)
+    distance < step && return q
+    even = iseven(reinterpret(Base.uinttype(typeof(value)), value))
+    return distance == step && even ? q : nothing
 end
 
 function has_uncertain_float(expr)
@@ -66,103 +74,169 @@ function exact_log(value, ::Type{T}) where {T}
     return isone(v) ? 0 : log(SymbolicUtils.Const{T}(v))
 end
 
-# An enclosure is a `(lower, upper)` pair of `BigFloat`s, or `nothing` if no bound is known.
-# MPFR rounds each operation below to a neighbor of the exact result, so one step outward on
-# each side encloses it.
-function outward(lo::BigFloat, hi::BigFloat)
-    (isnan(lo) || isnan(hi)) && return nothing
-    return prevfloat(lo), nextfloat(hi)
+# MPFR rounds each endpoint at the precision of its destination.
+for op in (:neg, :exp, :log)
+    @eval function mpfr_endpoint(::Val{$(QuoteNode(op))}, bits, rounding, input::BigFloat)
+        result = BigFloat(; precision = bits)
+        ccall(
+            ($(QuoteNode(Symbol(:mpfr_, op))), Base.MPFR.libmpfr), Cint,
+            (Ref{BigFloat}, Ref{BigFloat}, Base.MPFR.MPFRRoundingMode),
+            result, input, convert(Base.MPFR.MPFRRoundingMode, rounding)
+        )
+        return result
+    end
 end
 
-add_enclosures(a, b) = outward(a[1] + b[1], a[2] + b[2])
-negate_enclosure(a) = (-a[2], -a[1])
-
-function mul_enclosures(a, b)
-    products = (a[1] * b[1], a[1] * b[2], a[2] * b[1], a[2] * b[2])
-    any(isnan, products) && return nothing
-    return outward(minimum(products), maximum(products))
+for (op, operand_type) in ((:add, BigFloat), (:sub, BigFloat), (:mul, BigFloat), (:div, BigFloat), (:pow_z, BigInt))
+    @eval function mpfr_endpoint(::Val{$(QuoteNode(op))}, bits, rounding, a::BigFloat, b::$operand_type)
+        result = BigFloat(; precision = bits)
+        ccall(
+            ($(QuoteNode(Symbol(:mpfr_, op))), Base.MPFR.libmpfr), Cint,
+            (Ref{BigFloat}, Ref{BigFloat}, Ref{$operand_type}, Base.MPFR.MPFRRoundingMode),
+            result, a, b, convert(Base.MPFR.MPFRRoundingMode, rounding)
+        )
+        return result
+    end
 end
 
-function div_enclosures(a, b)
+checked_enclosure(lo, hi) = (isnan(lo) || isnan(hi)) ? nothing : (lo, hi)
+
+function monotone_enclosure(op, a, bits)
+    return checked_enclosure(
+        mpfr_endpoint(op, bits, RoundDown, a[1]), mpfr_endpoint(op, bits, RoundUp, a[2])
+    )
+end
+
+function add_enclosures(a, b, bits)
+    return checked_enclosure(
+        mpfr_endpoint(Val(:add), bits, RoundDown, a[1], b[1]),
+        mpfr_endpoint(Val(:add), bits, RoundUp, a[2], b[2])
+    )
+end
+
+function negate_enclosure(a, bits)
+    return monotone_enclosure(Val(:neg), reverse(a), bits)
+end
+
+function extrema_enclosure(op, pairs, bits)
+    lo = minimum(pair -> mpfr_endpoint(op, bits, RoundDown, pair...), pairs)
+    hi = maximum(pair -> mpfr_endpoint(op, bits, RoundUp, pair...), pairs)
+    return checked_enclosure(lo, hi)
+end
+
+function mul_enclosures(a, b, bits)
+    return extrema_enclosure(Val(:mul), Iterators.product(a, b), bits)
+end
+
+function div_enclosures(a, b, bits)
     b[1] <= 0 <= b[2] && return nothing
-    reciprocal = outward(inv(b[2]), inv(b[1]))
-    return reciprocal === nothing ? nothing : mul_enclosures(a, reciprocal)
+    return extrema_enclosure(Val(:div), Iterators.product(a, b), bits)
 end
 
-exp_enclosure(a) = outward(exp(a[1]), exp(a[2]))
+exp_enclosure(a, bits) = monotone_enclosure(Val(:exp), a, bits)
 
-function log_enclosure(a)
+function log_enclosure(a, bits)
     a[2] < 0 && throw(DomainError(Float64(a[2]), "Real logarithm of a negative constant"))
-    return a[1] > 0 ? outward(log(a[1]), log(a[2])) : nothing
+    return a[1] > 0 ? monotone_enclosure(Val(:log), a, bits) : nothing
 end
 
-function integer_power_enclosure(a, n::Integer)
+function integer_power_enclosure(a, n::Integer, bits)
     lo, hi = a
     straddles_zero = lo <= 0 <= hi
     straddles_zero && n < 0 && return nothing
-    p, q = lo^n, hi^n
-    bounds = outward(min(p, q), max(p, q))
+    power = BigInt(n)
+    bounds = extrema_enclosure(Val(:pow_z), ((lo, power), (hi, power)), bits)
     bounds === nothing && return nothing
-    return straddles_zero && iseven(n) ? (zero(BigFloat), bounds[2]) : bounds
+    return straddles_zero && n > 0 && iseven(n) ?
+        (BigFloat(0; precision = bits), bounds[2]) : bounds
 end
 
 # With `widen = true`, an uncertain float `v` stands for any number within a relative
 # distance of 2^(13 - precision(v)) of it, which is 2^-40 for `Float64`.
-enclose(value, widen::Bool) = nothing
-function enclose(value::Union{Integer, Irrational{:π}, Irrational{:ℯ}}, widen::Bool)
-    x = BigFloat(value)
-    return outward(x, x)
+enclose(value, bits, widen::Bool) = nothing
+function enclose(value::Union{Integer, Irrational{:π}}, bits, widen::Bool)
+    return (BigFloat(value, RoundDown; precision = bits), BigFloat(value, RoundUp; precision = bits))
 end
-function enclose(value::Rational, widen::Bool)
-    num, den = enclose(numerator(value), widen), enclose(denominator(value), widen)
-    return div_enclosures(num, den)
+enclose(::Irrational{:ℯ}, bits, widen::Bool) = exp_enclosure(enclose(1, bits, widen), bits)
+function enclose(value::Rational, bits, widen::Bool)
+    num, den = enclose(numerator(value), bits, widen), enclose(denominator(value), bits, widen)
+    return div_enclosures(num, den, bits)
 end
-function enclose(value::AbstractFloat, widen::Bool)
+function enclose(value::AbstractFloat, bits, widen::Bool)
     q = simple_fraction(value)
-    q === nothing || return enclose(q, widen)
-    x = BigFloat(value)
-    uncertain = widen && value isa Union{Float16, Float32, Float64}
-    margin = uncertain ? abs(x) * ldexp(big(1.0), 13 - precision(value)) : zero(x)
-    return outward(x - margin, x + margin)
+    q === nothing || return enclose(q, bits, widen)
+    lo = BigFloat(value, RoundDown; precision = bits)
+    hi = BigFloat(value, RoundUp; precision = bits)
+    if widen && value isa Union{Float16, Float32, Float64}
+        magnitude = BigFloat(abs(value), RoundUp; precision = bits)
+        scale = BigFloat(ldexp(1.0, 13 - precision(value)); precision = bits)
+        margin = mpfr_endpoint(Val(:mul), bits, RoundUp, magnitude, scale)
+        lo = mpfr_endpoint(Val(:sub), bits, RoundDown, lo, margin)
+        hi = mpfr_endpoint(Val(:add), bits, RoundUp, hi, margin)
+    end
+    return checked_enclosure(lo, hi)
 end
-function enclose(expr::BasicSymbolic, widen::Bool)
+function enclose(expr::BasicSymbolic, bits, widen::Bool)
     value = unwrap_const(expr)
-    value === expr || return enclose(value, widen)
+    value === expr || return enclose(value, bits, widen)
     op = operation(expr)
     args = arguments(expr)
-    bounds = map(a -> enclose(a, widen), args)
+    bounds = map(a -> enclose(a, bits, widen), args)
     any(isnothing, bounds) && return nothing
     if op === (+) || op === (*)
         combine = op === (+) ? add_enclosures : mul_enclosures
         result = first(bounds)
         for next in Iterators.drop(bounds, 1)
-            result = combine(result, next)
+            result = combine(result, next, bits)
             result === nothing && return nothing
         end
         return result
     elseif op === (-)
-        length(bounds) == 1 && return negate_enclosure(only(bounds))
-        return add_enclosures(bounds[1], negate_enclosure(bounds[2]))
+        length(bounds) == 1 && return negate_enclosure(only(bounds), bits)
+        return add_enclosures(bounds[1], negate_enclosure(bounds[2], bits), bits)
     elseif op === (/)
-        return div_enclosures(bounds[1], bounds[2])
+        return div_enclosures(bounds[1], bounds[2], bits)
     elseif op === exp
-        return exp_enclosure(only(bounds))
+        return exp_enclosure(only(bounds), bits)
     elseif op === log
-        return log_enclosure(only(bounds))
+        return log_enclosure(only(bounds), bits)
     end
     @assert op === (^)
     exponent = unwrap_const(args[2])
     if exponent isa Union{Integer, Rational} && isinteger(exponent)
-        return integer_power_enclosure(bounds[1], Integer(exponent))
+        return integer_power_enclosure(bounds[1], Integer(exponent), bits)
     end
-    logarithm = log_enclosure(bounds[1])
+    logarithm = log_enclosure(bounds[1], bits)
     logarithm === nothing && return nothing
-    product = mul_enclosures(bounds[2], logarithm)
-    return product === nothing ? nothing : exp_enclosure(product)
+    product = mul_enclosures(bounds[2], logarithm, bits)
+    return product === nothing ? nothing : exp_enclosure(product, bits)
 end
 
-function enclose(value, bits::Int, widen::Bool)
-    return setprecision(() -> enclose(value, widen), BigFloat, bits)
+function primitive_power(value::BigInt)
+    ccall((:__gmpz_perfect_power_p, Base.GMP.libgmp), Cint, (Ref{BigInt},), value) == 0 &&
+        return value, 1
+    root = BigInt()
+    for exponent in (ndigits(value; base = 2) - 1):-1:2
+        exact = ccall(
+            (:__gmpz_root, Base.GMP.libgmp), Cint,
+            (Ref{BigInt}, Ref{BigInt}, Culong), root, value, exponent
+        )
+        exact != 0 && return root, exponent
+    end
+    return value, 1
+end
+
+exact_fraction(value::AbstractFloat) = Rational{BigInt}(value)
+function exact_fraction(value::BigFloat)
+    iszero(value) && return BigInt(0) // BigInt(1)
+    # Extract the stored bits before using the value in an exact zero proof.
+    significand = BigInt()
+    exponent = ccall(
+        (:mpfr_get_z_2exp, Base.MPFR.libmpfr), Clong,
+        (Ref{BigInt}, Ref{BigFloat}), significand, value
+    )
+    return exponent < 0 ? significand // (BigInt(1) << -exponent) :
+        (significand << exponent) // BigInt(1)
 end
 
 """
@@ -180,7 +254,7 @@ function abstract_constants(expr, atoms, ::Type{T}, exact) where {T}
         value === ℯ && return atom((exp, 1))
         value isa AbstractIrrational && return atom(value)
         exact && value isa AbstractFloat && isfinite(value) || return value
-        return @something simple_fraction(value) Rational{BigInt}(value)
+        return @something simple_fraction(value) exact_fraction(value)
     end
     iscall(value) || return value
     op = operation(value)
@@ -188,6 +262,10 @@ function abstract_constants(expr, atoms, ::Type{T}, exact) where {T}
     if (op === exp || op === log) && is_constant(value)
         arg = only(args)
         op === log && arg isa Real && isone(arg) && return 0
+        if exact && op === log && arg isa Union{Integer, Rational} && isinteger(arg) && arg > 1
+            base, exponent = primitive_power(BigInt(arg))
+            return exponent * atom((log, base))
+        end
         if op === exp && arg isa Union{Integer, Rational}
             return atom((exp, 1))^(isinteger(arg) ? Int(arg) : arg)
         end
@@ -249,22 +327,37 @@ end
 determined_sign(c, float_zero) =
     @something constant_sign(c, float_zero) throw_undetermined_sign(c)
 
-function constant_value(c::BasicSymbolic, float_zero)
-    constant_sign(c, float_zero) == 0 && return 0.0
-    for bits in CONSTANT_PRECISIONS
-        bounds = enclose(c, bits, false)
+round_constant(value, ::Type{Float64}, bits) = Float64(value, RoundNearest)
+round_constant(value, ::Type{BigFloat}, bits) = BigFloat(value, RoundNearest; precision = bits)
+
+function constant_value(c::BasicSymbolic, float_zero, result_bits)
+    result_type = result_bits > 0 ? BigFloat : Float64
+    zero_result = result_type === BigFloat ? BigFloat(0; precision = result_bits) : 0.0
+    constant_sign(c, float_zero) == 0 && return zero_result
+    for extra_bits in CONSTANT_PRECISIONS
+        bounds = enclose(c, result_bits + extra_bits, false)
         bounds === nothing && continue
-        lo, hi = Float64(bounds[1]), Float64(bounds[2])
-        lo == hi && return iszero(lo) ? 0.0 : lo
+        lo, hi = map(value -> round_constant(value, result_type, result_bits), bounds)
+        lo == hi && return iszero(lo) ? zero_result : lo
     end
-    return error("Cannot evaluate the constant $c to Float64 precision")
+    return error("Cannot evaluate the constant $c to $result_type precision")
+end
+
+bigfloat_precision(value) = 0
+bigfloat_precision(value::BigFloat) = precision(value)
+function bigfloat_precision(expr::BasicSymbolic)
+    value = unwrap_const(expr)
+    value === expr || return bigfloat_precision(value)
+    return iscall(expr) ? maximum(bigfloat_precision, arguments(expr); init = 0) : 0
 end
 
 # Convert a constant limit value to floating point. A value that still depends on symbols is
 # left exact (rounding its constants one by one could destroy a cancellation between them),
 # as is an `input` that does not depend on the limit variable.
-function limit_value(value, input, float_zero)
+function limit_value(value, input, float_zero, point = nothing)
     value isa BasicSymbolic && !isequal(value, input) && is_constant(value) || return value
     constant = unwrap_const(value)
-    return constant isa BasicSymbolic ? constant_value(constant, float_zero) : constant
+    constant isa BasicSymbolic || return constant
+    bits = max(bigfloat_precision(constant), bigfloat_precision(input), bigfloat_precision(point))
+    return constant_value(constant, float_zero, bits)
 end
