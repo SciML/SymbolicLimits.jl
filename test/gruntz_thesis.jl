@@ -6,7 +6,7 @@ let
     @syms x::Real h::Real
     @test limit(exp(x + exp(-x)) - exp(x), x, Inf)[1] == 1
     @test limit(x^7 / exp(x), x, Inf)[1] == 0
-    @test_broken limit((arccos(x + h) - arccos(x)) / h, h, 0, :right)[1] == _unknown_
+    @test limit((acos(h) - SymbolicUtils.term(acos, 0)) / h, h, 0, :right) == (-1, Set{Any}())
     @test limit(1 / (x^log(log(log(log(1 / x - 1))))), x, 0, :right)[1] == Inf
     value = limit((erf(x - exp(-exp(x))) - erf(x)) * exp(exp(x)) * exp(x^2), x, Inf)[1]
     @test eval(SymbolicUtils.Code.toexpr(value)) ≈ -2 / √π

@@ -355,10 +355,26 @@ function attained_trig_minimum(R::OscRater, e::Sum)
         return addS(offset, iseven(numerator(q)) && s >= 0 ? zeroS() : scaleS(c, Q(-s)))
     elseif length(terms) == 2
         (a, p, c), (b, q, d) = terms
-        a.head != b.head && skey(a.args[1]) == skey(b.args[1]) && isone(p) && isone(q) || return nothing
+        isone(p) && isone(q) || return nothing
         u, v = ratconst(c), ratconst(d)
         (u === nothing || v === nothing) && return nothing
-        return subS(offset, powS(constS(u^2 + v^2), Q(1) // 2))
+        if a.head != b.head && skey(a.args[1]) == skey(b.args[1])
+            return subS(offset, powS(constS(u^2 + v^2), Q(1) // 2))
+        end
+        # cos(2t) is a quadratic in either sin(t) or cos(t). Minimize
+        # k + linear*z - 2k*z^2 over [-1, 1], including an interior vertex.
+        for (f, g, linear, harmonic) in ((a, b, u, v), (b, a, v, u))
+            g.head === :cos || continue
+            twice = scaleS(f.args[1]::Sum, Q(2))
+            phase = g.args[1]::Sum
+            (iszero(subS(phase, twice)) || iszero(addS(phase, twice))) || continue
+            k = f.head === :sin ? harmonic : -harmonic
+            lower = -k - abs(linear)
+            if k < 0 && abs(linear) <= -4k
+                lower = k + linear^2 / (8k)
+            end
+            return addS(offset, constS(lower))
+        end
     end
     return nothing
 end

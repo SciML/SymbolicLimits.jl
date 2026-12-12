@@ -109,6 +109,13 @@ function _check_real_domains(domains, xa, point, dir; iscase = false)
             (Gruntz.addS(p, step), Gruntz.subS(p, step))
     end
     for (arg, rule) in domains
+        # The input tree is visited children first. Only normalize an exponent
+        # after checking the domains of the operations that produced it.
+        if rule isa BasicSymbolic
+            exponent = with(() -> Gruntz.from_term(rule), Gruntz.DEFER_DOMAIN => true)
+            q = Gruntz.ratconst(exponent)
+            q !== nothing && isinteger(q) && continue
+        end
         a = with(() -> Gruntz.from_term(arg), Gruntz.DEFER_DOMAIN => true)
         for (constraint, relation) in _domain_constraints(a, rule)
             sign = Gruntz.structural_sign(constraint)
@@ -178,14 +185,22 @@ function _gruntz_limit(expr, var, h, side)
     end
     _check_supported(var)
     infinite || _check_supported(point, var)
-    _contains(expr, var) || return unwrap_const(expr), Set{Any}()
+    independent = !_contains(expr, var)
     domains = _RealDomain[]
     _check_supported(expr, nothing, domains)
+    if independent
+        # Parameter-only expressions pass through unchanged. Still validate
+        # closed subexpressions, e.g. the logarithm in a + log(-1).
+        filter!(domains) do (arg, rule)
+            !_has_parameter(arg, var) && !_has_parameter(rule, var)
+        end
+        isempty(domains) && return unwrap_const(expr), Set{Any}()
+    end
     length(domains) > 1 && unique!(domains)
     dir = side === :left ? :- : side === :right ? :+ : :both
     symbols = Dict{BasicSymbolic, Int}()
     return with(_GRUNTZ_SYMBOLS => symbols) do
-        value, assumptions = if _has_parameter(expr, var) || _has_parameter(point, var)
+        value, assumptions = if !independent && (_has_parameter(expr, var) || _has_parameter(point, var))
             _parametric_limit(expr, var, point, dir, domains)
         else
             value = try
@@ -195,6 +210,8 @@ function _gruntz_limit(expr, var, h, side)
                         _check_real_domains(domains, xa, point, dir)
                     end
                 end
+                # Even a constant can contain an invalid real operation.
+                independent && return unwrap_const(expr), Set{Any}()
                 Gruntz.gruntz_limit(expr, var, point; dir)
             catch err
                 err isa Gruntz.GruntzError || rethrow()

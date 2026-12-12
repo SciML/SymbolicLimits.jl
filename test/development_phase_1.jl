@@ -3,9 +3,23 @@ using Test
 
 let
     @syms x::Real y::Real ω::Real
-    # An expression is identically zero exactly when its product with exp(x) tends to 0.
+    # Check algebraic identities separately from asymptotic decay.
+    function exact_zero(expr)
+        G = SymbolicLimits.Gruntz
+        symbols = Dict{SymbolicUtils.BasicSymbolic, Int}()
+        return SymbolicLimits.with(SymbolicLimits._GRUNTZ_SYMBOLS => symbols) do
+            G.with_context(G.Cond[], Dict{String, G.Sum}(), false, G.leafatom(x)) do
+                residual = G.from_term(expr)
+                iszero(residual) || G.ident_zero(residual)
+            end
+        end
+    end
     vanishes(expr) = limit(expr * exp(x), x, Inf)[1] == 0
 
+    @test vanishes(exp(-2x))
+    @test !exact_zero(exp(-2x))
+    @test exact_zero(x * (x + y) - x - x * y + x - x * (x + 1) + x)
+    @test exact_zero(exp((x + 1) * x - x * x - x) - 1)
     @test vanishes(x * (x + y) - x - x * y + x - x * (x + 1) + x)
     @test vanishes(exp((x + 1) * x - x * x - x) - 1)
 
@@ -33,6 +47,7 @@ let
             (log(exp(x)), x), (exp(log(x)), x), (log(exp(log(x))), log(x)),
             (log(exp(1 + x)), 1 + x), (log(log(exp(exp(x)))), x), (log(exp(log(exp(x)))), x),
         )
+        @test exact_zero(expr - simplified)
         @test vanishes(expr - simplified)
     end
 end

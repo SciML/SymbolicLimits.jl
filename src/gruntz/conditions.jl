@@ -621,26 +621,35 @@ function ident_zero(s::Sum)
     return r !== nothing && iszero(r[1])
 end
 
-# For positive A and B, log(A) - log(B) - k vanishes exactly when A - exp(k)*B does.
+# For positive arguments, compare the products on the two sides of a
+# logarithmic identity. Remove the common scale first, since comparing
+# opposite one-sided values doubles all weights. Bound the expansion.
 function log_difference_residual(s::Sum)
-    length(s.t) == 2 + haskey(s.t, ONEMONO) || return nothing
-    a = b = nothing
+    2 <= length(s.t) - haskey(s.t, ONEMONO) <= 8 || return nothing
+    scale = reduce(gcd, (abs(c) for (m, c) in s.t if !isempty(m.fs)))
+    a = oneS()
+    b = oneS()
     for (m, c) in s.t
         isempty(m.fs) && continue
-        (abs(c) == 1 && length(m.fs) == 1) || return nothing
+        length(m.fs) == 1 || return nothing
         f, e = only(m.fs)
         (f.kind === :fun && f.head === :log && isone(e)) || return nothing
         arg = f.args[1]::Sum
         structural_sign(arg) == 1 || return nothing
-        if c > 0
-            a === nothing || return nothing
-            a = arg
-        else
-            b === nothing || return nothing
-            b = arg
+        weight = abs(c) / scale
+        isinteger(weight) && weight <= 8 || return nothing
+        for _ in 1:Int(weight)
+            product = c > 0 ? a : b
+            length(product.t) * length(arg.t) <= 256 || return nothing
+            product = mulS(product, arg)
+            if c > 0
+                a = product
+            else
+                b = product
+            end
         end
     end
-    k = -get(s.t, ONEMONO, zero(Q))
+    k = -get(s.t, ONEMONO, zero(Q)) / scale
     return subS(a, mulS(mkexp(constS(k)), b))
 end
 

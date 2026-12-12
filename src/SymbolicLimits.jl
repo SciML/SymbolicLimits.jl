@@ -33,6 +33,10 @@ is correct if the assumptions all hold. For example, the limit of `sin(a*x)/sin(
 zero is `a/b` under the assumption `b != 0`. Assumptions can also restrict the real domain
 of the input, even when the limit value is constant.
 
+Closed results can be exact symbolic terms. For example, the first component of
+`limit(log(x), x, 2, :left)` is symbolic `log(2)`. To obtain its numeric value, use
+`SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))`.
+
 # Throws
 
 Throws `ArgumentError` when no limit exists, when `side` is not `:left`, `:right`, or `:both`,
@@ -40,7 +44,9 @@ or when a direction is incompatible with an infinite limit point. A two-sided fi
 throws `ArgumentError` when its one-sided values differ. Throws `DomainError` when a real
 logarithm or non-integer power is provably outside its domain arbitrarily far along the
 requested approach. A real logarithm requires a positive argument. A real non-integer
-power requires a nonnegative base, and a negative exponent requires a positive base.
+power requires a nonnegative base, and a negative fractional exponent requires a positive
+base. Real `atanh` requires `abs(x) < 1`, `acoth` requires `abs(x) > 1`, `asech` requires
+`0 < x <= 1`, and `acsch` excludes zero, including floating-point zero.
 Throws `ErrorException` when the expression uses an unsupported operation or when the
 limit cannot be computed, for example when the parameter cases cannot be combined into a
 single generic result.

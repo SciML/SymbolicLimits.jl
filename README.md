@@ -35,6 +35,20 @@ direction from which `var` approaches `h`. It may be one of `:left`, `:right`, o
 the two sides do not align, an `ArgumentError` is thrown. Side defaults to `:both` for finite `h`, `:left` for
 `h = Inf`, and `:right` for `h = -Inf`. `limit` throws an `ArgumentError` when no limit exists.
 
+## Breaking change for numeric callers
+
+Gruntz is now the sole algorithm. Some limits that returned a `Float64` in v1.2.3
+now return an exact symbolic term. For example, `limit(log(x), x, 2, :left)`
+returns `(log(2), Set{Any}())`. Evaluate closed terms before numeric conversion.
+
+```julia
+using SymbolicLimits, SymbolicUtils
+@syms x::Real
+value, conditions = limit(log(x), x, 2, :left)
+number = SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))
+@assert number === log(2.0)
+```
+
 ## Demo
 
 ```julia

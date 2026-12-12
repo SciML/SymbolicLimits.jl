@@ -32,6 +32,28 @@ julia> limit((sin(x) - sin(a)) / (x - a), x, a)[1]
 cos(a)
 ```
 
+## Breaking change for numeric callers
+
+Gruntz is the only limit algorithm. A closed limit can now be an exact symbolic
+term. In v1.2.3, the example below returned the `Float64` value `0.6931471805599453`
+with the trivial assumption `true`. Directly calling `Float64(value)` on the new
+symbolic result raises a `MethodError`. Evaluate the closed term first.
+
+```jldoctest
+julia> using SymbolicLimits, SymbolicUtils
+
+julia> @syms x::Real;
+
+julia> value, conditions = limit(log(x), x, 2, :left)
+(log(2), Set{Any}())
+
+julia> SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))
+0.6931471805599453
+```
+
+For parameterized results, check the conditions and substitute the parameter
+values before converting the result to a number.
+
 ## Supported expressions
 
 Expressions may combine rational operations, powers with any real exponent, `exp`,
@@ -44,7 +66,9 @@ eventually nonnegative base, with a positive base required for a negative expone
 `sqrt(x)` has a right-hand limit of zero at zero and raises `DomainError` from the left.
 Real inverse functions also require their arguments to stay in their domains along the
 approach. For example, `asin` and `acos` accept arguments in `[-1, 1]`, `atanh` requires
-`-1 < x < 1`, and `acosh` requires `x >= 1`. A limit point itself can lie on a domain
+`-1 < x < 1`, and `acosh` requires `x >= 1`. The real domains of `acoth`, `asech`
+and `acsch` require `abs(x) > 1`, `0 < x <= 1` and `x != 0`, respectively.
+These conditions apply to explicit floating-point constants as well. A limit point itself can lie on a domain
 boundary, as in the approach of `atanh(x)` to `Inf` when `x` tends to 1 from the left.
 Domain checks apply to operations present in the input expression. To preserve a nested
 operation that would be simplified during construction, use `SymbolicUtils.term`, as in

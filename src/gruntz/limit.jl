@@ -93,6 +93,12 @@ function _limit(e::Sum, xa::Atom, x0, dir::Symbol)
     elseif dir === :both
         l, r = side(1), side(-1)
         lim_equal(l, r) || throw(GruntzError("one-sided limits differ", :nolimit))
+        # After proving equality, opposite symbolic residuals may cancel
+        # in the average and reveal the common rational value.
+        if l isa Sum && r isa Sum && skey(l) != skey(r)
+            total = ratconst(addS(l, r))
+            total === nothing || return constS(total / 2)
+        end
         l
     else
         throw(GruntzError("dir must be :+, :- or :both"))
