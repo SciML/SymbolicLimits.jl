@@ -365,5 +365,6 @@ function limit_value(value, input, float_zero, point = nothing)
     constant = unwrap_const(value)
     constant isa BasicSymbolic || return constant
     bits = max(bigfloat_precision(constant), bigfloat_precision(input), bigfloat_precision(point))
+    bits > 0 && (bits = max(bits, precision(BigFloat)))
     return constant_value(constant, float_zero, bits)
 end

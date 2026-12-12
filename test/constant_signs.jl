@@ -1,5 +1,5 @@
 using SymbolicLimits
-using SymbolicUtils: @syms, term
+using SymbolicUtils: @syms, substitute, symtype, term
 using Test
 
 @syms x::Real a::Real
@@ -101,7 +101,7 @@ end
         end
     end
 
-    argument = BigFloat(3; precision = 384)
+    argument = BigFloat(5; precision = 384)
     reference = setprecision(() -> log(argument), BigFloat, precision(argument))
     for side in (:left, :right, :both)
         value = limit(L(argument) + exp(-1 / x^2), x, 0, side)[1]
@@ -111,6 +111,31 @@ end
     end
     value = SymbolicLimits.constant_value(L(4) - 2L(2), false, precision(argument))
     @test value isa BigFloat && iszero(value) && precision(value) == precision(argument)
+end
+
+@testset "BigFloat limits at working precision" begin
+    @syms finite_real::Real finite_number::Number
+    setprecision(BigFloat, 256) do
+        point = BigFloat(3; precision = 128)
+        # Check type promotion at a distinct point to keep cached constants separate.
+        sample = BigFloat(11; precision = 128) - 1 / finite_real
+        substituted = substitute(log(finite_real), Dict(finite_real => sample))
+        finite_x = symtype(substituted) === Real ? x : finite_number
+        reference = log(BigFloat(3))
+        for side in (:left, :right, :both)
+            value = limit(log(finite_x), finite_x, point, side)[1]
+            @test value isa BigFloat
+            @test precision(value) >= precision(reference)
+            @test abs(value - reference) <= 8eps(reference)
+        end
+
+        argument = BigFloat(7; precision = 128)
+        value = limit(L(argument) + exp(-x), x, Inf)[1]
+        reference = log(BigFloat(7))
+        @test value isa BigFloat
+        @test precision(value) >= precision(reference)
+        @test abs(value - reference) <= 8eps(reference)
+    end
 end
 
 @testset "Floats that stand for fractions" begin
