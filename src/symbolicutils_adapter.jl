@@ -174,6 +174,41 @@ const _RELATIONS = Dict(:< => <, :<= => <=, :(==) => ==, :!= => !=, :>= => >=, :
 
 _assumption(c::Gruntz.CaseCondition) = SymbolicUtils.term(_RELATIONS[c.rel], c.lhs, c.rhs; type = Bool)
 
+function _unwrap_identity(t)
+    while t isa BasicSymbolic && iscall(t) && operation(t) === identity && length(arguments(t)) == 1
+        t = only(arguments(t))
+    end
+    return unwrap_const(t)
+end
+
+const _ARITHMETIC_OPS = (identity, +, -, *, /, floor, ceil, sign)
+
+function _closed_arithmetic(t)
+    t isa BasicSymbolic && iscall(t) || return unwrap_const(t) isa Real
+    return operation(t) in _ARITHMETIC_OPS &&
+        all(_closed_arithmetic, arguments(t))
+end
+
+# Use Gruntz's exact arithmetic and sign certificates for closed terms.
+# Numerical substitution first would lose the sign of π - Float64(π).
+function _closed_value(expr, xa)
+    literal = _unwrap_identity(expr)
+    literal isa BasicSymbolic && iscall(literal) || return literal
+    op = operation(literal)
+    args = arguments(literal)
+    all(_closed_arithmetic, args) || return expr
+    normalize(t) = Gruntz.resolve_piecewise(Gruntz.from_term(t), xa)
+    if op === iszero && length(args) == 1
+        return iszero(Gruntz.csign(normalize(only(args))))
+    elseif op in values(_RELATIONS) && length(args) == 2
+        a, b = normalize.(args)
+        return op(Gruntz.csign(Gruntz.subS(a, b)), 0)
+    end
+    op in _ARITHMETIC_OPS || return expr
+    r = Gruntz.ratconst(normalize(literal))
+    return r === nothing ? expr : Gruntz.num(r)
+end
+
 function _gruntz_limit(expr, var, h, side)
     issym(var) || throw(ArgumentError("The limit variable must be a symbol"))
     point = unwrap_const(h)
@@ -186,6 +221,7 @@ function _gruntz_limit(expr, var, h, side)
     _check_supported(var)
     infinite || _check_supported(point, var)
     independent = !_contains(expr, var)
+    parameters = _has_parameter(expr, var)
     domains = _RealDomain[]
     _check_supported(expr, nothing, domains)
     if independent
@@ -194,28 +230,39 @@ function _gruntz_limit(expr, var, h, side)
         filter!(domains) do (arg, rule)
             !_has_parameter(arg, var) && !_has_parameter(rule, var)
         end
-        isempty(domains) && return unwrap_const(expr), Set{Any}()
+        parameters && isempty(domains) && return unwrap_const(expr), Set{Any}()
     end
     length(domains) > 1 && unique!(domains)
     dir = side === :left ? :- : side === :right ? :+ : :both
     symbols = Dict{BasicSymbolic, Int}()
     return with(_GRUNTZ_SYMBOLS => symbols) do
-        value, assumptions = if !independent && (_has_parameter(expr, var) || _has_parameter(point, var))
+        value, assumptions = if !independent && (parameters || _has_parameter(point, var))
             _parametric_limit(expr, var, point, dir, domains)
         else
             value = try
-                if !isempty(domains)
+                if independent || !isempty(domains)
                     xa = Gruntz.leafatom(var)
-                    Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), true, xa) do
+                    constant = Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), true, xa) do
                         _check_real_domains(domains, xa, point, dir)
+                        independent && !parameters ? _closed_value(expr, xa) : unwrap_const(expr)
                     end
+                    independent && return constant, Set{Any}()
                 end
-                # Even a constant can contain an invalid real operation.
-                independent && return unwrap_const(expr), Set{Any}()
                 Gruntz.gruntz_limit(expr, var, point; dir)
             catch err
                 err isa Gruntz.GruntzError || rethrow()
                 throw(_limit_error(err))
+            end
+            # Gruntz's exact zero has no sign. Preserve the IEEE direction
+            # of a floating-point or irrational coefficient divided by x.
+            if infinite && value isa Real && iszero(value)
+                quotient = _unwrap_identity(expr)
+                if iscall(quotient) && operation(quotient) === (/)
+                    coefficient, denominator = _unwrap_identity.(arguments(quotient))
+                    if coefficient isa Union{AbstractFloat, AbstractIrrational} && isequal(denominator, var)
+                        return coefficient / unwrap_const(h), Set{Any}()
+                    end
+                end
             end
             if value isa Number && iszero(value) && !infinite && _nonzero_at_point(expr, Gruntz.leafatom(var), point)
                 error("Cannot compute the limit: the expression is nonzero at the limit point")
