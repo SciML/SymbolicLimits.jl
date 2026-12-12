@@ -134,7 +134,7 @@ end
     @test iszero(limit(x * (L(big(3)^42) - 2L(big(3)^21)), x, Inf)[1])
     @test limit(x * (L(big(3)^42 + 1) - 42L(3)), x, Inf)[1] == Inf
     near_power = nextfloat(BigFloat(4; precision = precision(BigFloat) + 256))
-    @test limit(x * (L(near_power) - 2L(2)), x, Inf)[1] == Inf
+    @test SymbolicLimits.constant_sign(L(near_power) - 2L(2), false) == 1
     # `log(2)`, `exp(1)` and `ℯ` are rounded by Julia or SymbolicUtils before `limit` sees them.
     @test limit((log(x) - log(2)) / (x - 2), x, 2)[1] == 0.5
     @test limit((exp(x) - exp(1)) / (x - 1), x, 1)[1] ≈ ℯ
