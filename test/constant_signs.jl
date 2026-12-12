@@ -86,13 +86,14 @@ end
 @testset "BigFloat limits" begin
     large = big"1000.0"
     ordinary = big"2.0"
-    # Keep the variable-dependent terms typed as Real on older SymbolicUtils versions.
+    # Keep the BigFloat constants separate from the vanishing exponential terms.
     cases = (
-        (E(large) * exp(1 / x), exp(large)),
-        (L(ordinary) + log(1 + 1 / (2x)), log(ordinary)),
+        (E(large), exp(large)),
+        (L(ordinary), log(ordinary)),
     )
-    for (expression, reference) in cases
+    for (constant, reference) in cases
         for point in (Inf, -Inf)
+            expression = constant + (point == Inf ? exp(-x) : exp(x))
             value = limit(expression, x, point)[1]
             @test value isa BigFloat && isfinite(value)
             @test precision(value) == precision(reference)
@@ -103,7 +104,7 @@ end
     argument = BigFloat(3; precision = 384)
     reference = setprecision(() -> log(argument), BigFloat, precision(argument))
     for side in (:left, :right, :both)
-        value = limit(L(argument) + x, x, 0, side)[1]
+        value = limit(L(argument) + exp(-1 / x^2), x, 0, side)[1]
         @test value isa BigFloat && isfinite(value)
         @test precision(value) == precision(reference)
         @test abs(value - reference) <= 8eps(reference)
