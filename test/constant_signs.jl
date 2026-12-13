@@ -83,6 +83,19 @@ end
     @test isequal(limit(a * c + 1 / x, x, Inf)[1], a * c)
 end
 
+@testset "Logarithms of floats near one" begin
+    for p in (1.0 + 2.0^-42, 1.0 - 2.0^-42)
+        value = limit(1 / log(x), x, p)[1]
+        reference = 1 / log(p)
+        @test isfinite(value)
+        @test abs(value - reference) <= 8eps(reference)
+    end
+    @test limit(x * L(1.0001f0), x, Inf)[1] == Inf
+    @test limit(-x * L(1.0001f0), x, Inf)[1] == -Inf
+    @test limit(x / L(1.0001f0), x, Inf)[1] == Inf
+    @test limit(x * L(1.0 - 2.0^-42), x, Inf)[1] == -Inf
+end
+
 @testset "BigFloat limits" begin
     large = big"1000.0"
     ordinary = big"2.0"
@@ -156,6 +169,8 @@ end
     @test limit(x * (E(1)^2 - E(2)), x, Inf)[1] == 0
     @test limit(x * (log(2 + 1 / x) - L(2)), x, Inf)[1] == 0.5
     @test iszero(limit(x * (L(4) - 2L(2)), x, Inf)[1])
+    @test iszero(limit(x * (L(1 // 4) + 2L(2)), x, Inf)[1])
+    @test iszero(limit(x * (L(4 // 9) - 2L(2 // 3)), x, Inf)[1])
     @test iszero(limit(x * (L(big(3)^42) - 2L(big(3)^21)), x, Inf)[1])
     @test limit(x * (L(big(3)^42 + 1) - 42L(3)), x, Inf)[1] == Inf
     near_power = nextfloat(BigFloat(4; precision = precision(BigFloat) + 256))
@@ -174,6 +189,7 @@ end
     @test_throws "Cannot determine the sign" limit((L(6) - L(2) - L(3)) / x, x, 0, :right)
     # `log(2)` minus a float next to it: the difference is within the float's uncertainty.
     @test_throws "Cannot determine the sign" limit(x * (L(2) - nextfloat(log(2))), x, Inf)
+    @test_throws "Cannot determine the sign" limit(x * (L(1.0 + 2.0^-42) - 2.0^-42), x, Inf)
     @test_throws DomainError limit(x * L(L(1 // 2)), x, Inf)
 end
 

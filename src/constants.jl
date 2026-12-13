@@ -268,9 +268,19 @@ function abstract_constants(expr, atoms, ::Type{T}, exact) where {T}
     if (op === exp || op === log) && is_constant(value)
         arg = only(args)
         op === log && arg isa Real && isone(arg) && return 0
-        if exact && op === log && arg isa Union{Integer, Rational} && isinteger(arg) && arg > 1
-            base, exponent = primitive_power(BigInt(arg))
-            return exponent * atom((log, base))
+        if exact && op === log && arg isa Union{Integer, Rational} && arg > 0
+            num = BigInt(numerator(arg))
+            den = BigInt(denominator(arg))
+            result = 0
+            if num > 1
+                base, exponent = primitive_power(num)
+                result += exponent * atom((log, base))
+            end
+            if den > 1
+                base, exponent = primitive_power(den)
+                result -= exponent * atom((log, base))
+            end
+            return result
         end
         if op === exp && arg isa Union{Integer, Rational}
             return atom((exp, 1))^(isinteger(arg) ? Int(arg) : arg)
@@ -292,7 +302,53 @@ function proves_zero(expr::BasicSymbolic{T}) where {T}
     return isknownzero(simplify(abstracted, expand = true))
 end
 
+function literal_log_sign(expr::BasicSymbolic)
+    iscall(expr) && operation(expr) === log || return nothing
+    arg = unwrap_const(only(arguments(expr)))
+    arg isa AbstractFloat && isfinite(arg) && arg > 0 || return nothing
+    return arg > 1 ? 1 : (arg < 1 ? -1 : 0)
+end
+
+function factor_sign(expr)
+    value = unwrap_const(expr)
+    value isa BasicSymbolic && return certified_sign(value)
+    return value isa Real && isfinite(value) ? (value > 0 ? 1 : (value < 0 ? -1 : 0)) : nothing
+end
+
+function multiplicative_sign(expr::BasicSymbolic)
+    iscall(expr) || return nothing
+    op = operation(expr)
+    args = arguments(expr)
+    if op === (-) && length(args) == 1
+        s = factor_sign(only(args))
+        return s === nothing ? nothing : -s
+    elseif op === (*)
+        result = 1
+        for arg in args
+            s = factor_sign(arg)
+            s === nothing && return nothing
+            result *= s
+        end
+        return result
+    elseif op === (/)
+        num = factor_sign(args[1])
+        den = factor_sign(args[2])
+        (num === nothing || den === nothing || iszero(den)) && return nothing
+        return num * den
+    elseif op === (^)
+        exponent = unwrap_const(args[2])
+        exponent isa Union{Integer, Rational} && isinteger(exponent) || return nothing
+        n = Integer(exponent)
+        base = factor_sign(args[1])
+        (base === nothing || (iszero(base) && n <= 0)) && return nothing
+        return iszero(base) ? 0 : (iseven(n) ? 1 : base)
+    end
+    return nothing
+end
+
 function certified_sign(expr::BasicSymbolic)
+    s = literal_log_sign(expr)
+    s === nothing || return s
     for bits in CONSTANT_PRECISIONS
         bounds = enclose(expr, bits, true)
         bounds === nothing && continue
@@ -301,7 +357,7 @@ function certified_sign(expr::BasicSymbolic)
         # Only a well-defined constant can be proven to be zero.
         bits == first(CONSTANT_PRECISIONS) && proves_zero(expr) && return 0
     end
-    return nothing
+    return multiplicative_sign(expr)
 end
 
 """
