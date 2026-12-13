@@ -634,12 +634,29 @@ function limit_pos(e::Sum, x::Atom)
     end
 end
 
+# Combine matching squares before range estimation treats the atoms as
+# independent. This also covers the real part of z * conj(z).
+function combine_trig_squares(e::Sum)
+    result = e
+    for (m, c) in e.t
+        length(m.fs) == 1 || continue
+        a, q = only(m.fs)
+        a.kind === :fun && a.head === :cos && q == 2 || continue
+        sine = powS(mksin(a.args[1]::Sum), Q(2))
+        length(sine.t) == 1 && haskey(e.t, first(keys(sine.t))) || continue
+        result = subS(result, monoS(m, c))
+        result = addS(result, scaleS(subS(oneS(), sine), c))
+    end
+    return result
+end
+
 # Oscillating sin(u) and cos(u) whose arguments differ by a quantity with a finite limit
 # are written with one argument v, by sin(v + d) = sin(v) cos(d) + cos(v) sin(d) and
 # cos(v + d) = cos(v) cos(d) - sin(v) sin(d), d = u - v (and likewise for u = -v + d),
 # so that cancellations show: sin(x + 1/x) - sin(x) = sin(x) (cos(1/x) - 1) +
 # cos(x) sin(1/x), each term a bounded factor times one that tends to 0.
 function merge_trig(e::Sum, x::Atom)
+    e = combine_trig_squares(e)
     args = Dict{String, Sum}()
     function collect!(s::Sum)
         for m in keys(s.t), (a, _) in m.fs

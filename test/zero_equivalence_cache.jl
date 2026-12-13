@@ -1,64 +1,54 @@
 using SymbolicLimits, SymbolicUtils, Test
 
-struct CountedZero <: Number
-    simplifications::Base.RefValue{Int}
-end
+const G = SymbolicLimits.Gruntz
+@syms x::Real y::Real
 
-Base.iszero(::CountedZero) = true
-function SymbolicUtils.simplify(value::CountedZero; expand = false)
-    value.simplifications[] += 1
-    return value
-end
-
-@testset "literal zero bypasses simplification" begin
-    simplifications = Ref(0)
-    @test SymbolicLimits.zero_equivalence(CountedZero(simplifications), Set{Any}())
-    @test simplifications[] == 0
-end
-
-@testset "zero-equivalence cache" begin
-    @syms x::Real
-    evaluations = Ref(0)
-    function counted(arg)
-        evaluations[] += 1
-        return arg
-    end
-    for (arg, result) in ((x, false), (0, true))
-        expr = term(counted, arg; type = Real)
-        uncached = Set{Any}()
-        @test SymbolicLimits.zero_equivalence(expr, uncached) === result
-        @test !isempty(uncached)
-        evaluations[] = 0
-
-        assumptions = SymbolicLimits.LimitAssumptions()
-        @test SymbolicLimits.zero_equivalence(expr, assumptions) === result
-        @test isequal(assumptions.recorded, uncached)
-        first_evaluations = evaluations[]
-        @test first_evaluations > 0
-
-        empty!(assumptions.recorded)
-        @test SymbolicLimits.zero_equivalence(expr, assumptions) === result
-        @test isequal(assumptions.recorded, uncached)
-        @test evaluations[] == first_evaluations
-
-        @test SymbolicLimits.zero_equivalence(expr, SymbolicLimits.LimitAssumptions()) === result
-        @test evaluations[] == 2 * first_evaluations
-    end
-end
-
-@testset "MRV probes and literal zeros" begin
-    @syms x::Real
-    for candidates in ([x], [exp(x), x], [exp(log(x)), x], [exp(log(x))], [exp(x)])
-        uncached = Set{Any}()
-        expected = any(candidate -> SymbolicLimits.zero_equivalence(candidate - x, uncached), candidates)
-        assumptions = SymbolicLimits.LimitAssumptions()
-        @test SymbolicLimits.is_mrv_member(x, candidates, assumptions) === expected
-        @test isequal(assumptions.recorded, uncached)
+SymbolicLimits.with(SymbolicLimits._GRUNTZ_SYMBOLS => Dict{SymbolicUtils.BasicSymbolic, Int}()) do
+    xa = G.leafatom(x)
+    @testset "literal zero bypasses simplification" begin
+        G.with_context(G.Cond[], Dict{String, G.Sum}(), true, xa) do
+            for value in (0, -0.0, x - x)
+                @test G.zerostate(G.from_term(value)) === true
+                @test isempty(G.CONTEXT[].sign_cache)
+                @test isempty(G.CONTEXT[].limit_cache)
+            end
+        end
     end
 
-    for zero in (0, -0.0, x - x)
-        assumptions = SymbolicLimits.LimitAssumptions()
-        @test SymbolicLimits.zero_equivalence(zero, assumptions)
-        @test isempty(assumptions.zero_cache)
+    @testset "zero-equivalence cache" begin
+        # A parameter can vanish in one case and be nonzero in the next.
+        # The sign cache belongs to the case, and callers get a private copy.
+        p = G.from_term(y)
+        key = (p, true)
+        for (relation, expected) in ((:>, [1]), (:(==), [0]), (:<, [-1]), (:>, [1]))
+            conditions = [G.Cond(p, relation)]
+            G.with_context(conditions, Dict{String, G.Sum}(), true, xa) do
+                cache = G.CONTEXT[].sign_cache
+                @test isempty(cache)
+                @test G.zerostate(p) === iszero(only(expected))
+                entry = cache[key]
+                @test entry == expected
+                @test G._possible_signs(p, true) == expected
+                empty!(G.possible_signs(p))
+                @test G.possible_signs(p) == expected
+                @test cache[key] === entry
+                @test G.zerostate(p) === iszero(only(expected))
+                @test G.CONTEXT[].conds == [G.Cond(p, relation)]
+            end
+        end
+    end
+
+    @testset "MRV probes and literal zeros" begin
+        for (candidates, expected) in (
+                ([x], true), ([exp(x), x], true), ([exp(log(x)), x], true),
+                ([exp(log(x))], true), ([exp(x)], false),
+            )
+            probe() = any(candidate -> xa in G.mrv(G.from_term(candidate), xa), candidates)
+            @test probe() == expected
+            G.with_context(G.Cond[], Dict{String, G.Sum}(), true, xa) do
+                @test probe() == expected
+                @test probe() == expected
+            end
+        end
     end
 end

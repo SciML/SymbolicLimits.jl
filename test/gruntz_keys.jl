@@ -61,14 +61,14 @@ end
     @syms x::Real a::Real
     real_x = x
     @syms x::BigFloat
-    @test isequal(limit(real_x + x, real_x, 0; gruntz = true), (x, Set{Any}()))
-    @test isequal(limit(real_x + x, x, 0; gruntz = true), (real_x, Set{Any}()))
+    @test isequal(limit(real_x + x, real_x, 0), (x, Set{Any}()))
+    @test isequal(limit(real_x + x, x, 0), (real_x, Set{Any}()))
 
     for (p, expected) in ((3, 5), (7, 7), (3, 5))
-        @test limit((p^real_x + 5^real_x)^(1 / real_x), real_x, Inf; gruntz = true) == (expected, Set{Any}())
+        @test limit((p^real_x + 5^real_x)^(1 / real_x), real_x, Inf) == (expected, Set{Any}())
     end
     for p in (a, x, a)
-        @test isequal(limit(sin(p * real_x) / real_x, real_x, 0; gruntz = true), (p, Set{Any}()))
+        @test isequal(limit(sin(p * real_x) / real_x, real_x, 0), (p, Set{Any}()))
     end
 end
 
@@ -80,7 +80,7 @@ end
     for bits in (80, 256)
         setprecision(BigFloat, bits) do
             near_zero = Gruntz.from_term(logs - c)
-            @test limit(x * (logs - c), x, Inf; gruntz = true) == (Inf, Set{Any}())
+            @test limit(x * (logs - c), x, Inf) == (Inf, Set{Any}())
             @test Gruntz.zerostate(near_zero) === false
             @test Gruntz.zerostate(Gruntz.from_term(t(30) - t(10) - t(3))) === true
         end
@@ -119,7 +119,7 @@ end
                 @testset "$name at $bits bits, offset $offset" begin
                     coefficient = f(logs - (cutoff + offset))
                     constant = Gruntz.from_term(coefficient)
-                    @test limit(x * coefficient, x, Inf; gruntz = true) == (expected, Set{Any}())
+                    @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
                     @test Gruntz.csign(constant) == Int(sign(expected))
                     @test Gruntz.zerostate(constant) === false
                 end
@@ -194,9 +194,9 @@ end
                 coefficient = op === floor ? 2 * raw(floor, 1 + residual) - 1 :
                     op === ceil ? 2 * raw(ceil, 1 + residual) - 3 : residual
                 if expected isa Regex
-                    @test_throws expected limit(x * coefficient, x, Inf; gruntz = true)
+                    @test_throws expected limit(x * coefficient, x, Inf)
                 else
-                    @test limit(x * coefficient, x, Inf; gruntz = true) == (expected, Set{Any}())
+                    @test limit(x * coefficient, x, Inf) == (expected, Set{Any}())
                 end
                 if op === identity
                     constant = Gruntz.from_term(residual)
