@@ -884,17 +884,20 @@ end
 const _INT_MAGNITUDE_BITS = 8 * sizeof(Int) - 1
 
 # Bound the absolute coefficient sum and the degree by evaluating at 2
-# with all coefficients replaced by their magnitudes.
-polynomial_bits(x, nonzero) = _INT_MAGNITUDE_BITS
+# with all coefficients replaced by their magnitudes, and report whether
+# normalization (`/` or `exp(0)`) is needed before expanding.
+polynomial_bits(x, nonzero) = (_INT_MAGNITUDE_BITS, false)
 function polynomial_bits(x::Int, nonzero)
-    x == typemin(Int) && return _INT_MAGNITUDE_BITS
-    return max(1, 8 * sizeof(Int) - leading_zeros(abs(x)))
+    x == typemin(Int) && return (_INT_MAGNITUDE_BITS, false)
+    return (max(1, 8 * sizeof(Int) - leading_zeros(abs(x))), false)
 end
 
 function polynomial_power_bits(base, exponent, nonzero)
-    exponent isa Int && 0 <= exponent < _INT_MAGNITUDE_BITS || return _INT_MAGNITUDE_BITS
-    bits = polynomial_bits(base, nonzero)
-    return bits < _INT_MAGNITUDE_BITS ? max(1, bits * exponent) : _INT_MAGNITUDE_BITS
+    exponent isa Int || return (_INT_MAGNITUDE_BITS, false)
+    0 <= exponent < _INT_MAGNITUDE_BITS || return (_INT_MAGNITUDE_BITS, false)
+    bits, needs_rewrite = polynomial_bits(base, nonzero)
+    bits < _INT_MAGNITUDE_BITS || return (_INT_MAGNITUDE_BITS, needs_rewrite)
+    return (min(_INT_MAGNITUDE_BITS, max(1, bits * exponent)), needs_rewrite)
 end
 
 function reciprocal_base_power(expr)
@@ -903,39 +906,48 @@ function reciprocal_base_power(expr)
     isterm(expr) && operation(expr) === (^) || return nothing
     base, exponent = arguments(expr)
     power = unwrap_const(exponent)
-    issym(base) && symtype(base) <: Real && power isa Int && 0 <= power < _INT_MAGNITUDE_BITS || return nothing
+    power isa Int || return nothing
+    issym(base) && symtype(base) <: Real && 0 <= power < _INT_MAGNITUDE_BITS || return nothing
     return base, power
 end
 
 function polynomial_bits(expr::BasicSymbolic, nonzero)
     value = unwrap_const(expr)
-    value isa BasicSymbolic || return polynomial_bits(value, nonzero)
-    symtype(expr) <: Real || return _INT_MAGNITUDE_BITS
-    issym(expr) && return 1
-    iscall(expr) || return _INT_MAGNITUDE_BITS
+    if !(value isa BasicSymbolic)
+        return value isa Int ? polynomial_bits(value, nonzero) : (_INT_MAGNITUDE_BITS, false)
+    end
+    symtype(expr) <: Real || return (_INT_MAGNITUDE_BITS, false)
+    issym(expr) && return (1, false)
+    iscall(expr) || return (_INT_MAGNITUDE_BITS, false)
     op = operation(expr)
     args = arguments(expr)
     if op === (+) || op === (*)
         # Starting at one covers an implicit zero term or unit factor.
         bits = 1
+        needs_rewrite = false
         for arg in args
-            arg_bits = polynomial_bits(arg, nonzero)
+            arg_bits, arg_needs_rewrite = polynomial_bits(arg, nonzero)
             bits = op === (+) ? max(bits, arg_bits) + 1 : bits + arg_bits
+            needs_rewrite |= arg_needs_rewrite
+            bits < _INT_MAGNITUDE_BITS || return (_INT_MAGNITUDE_BITS, needs_rewrite)
         end
-        return bits
+        return (bits, needs_rewrite)
     elseif op === (/)
         numerator, denominator = args
         reciprocal = reciprocal_base_power(denominator)
         if reciprocal !== nothing && first(reciprocal) in nonzero
-            return polynomial_bits(numerator, nonzero) + last(reciprocal)
+            num_bits, _ = polynomial_bits(numerator, nonzero)
+            if num_bits < _INT_MAGNITUDE_BITS
+                return (min(_INT_MAGNITUDE_BITS, num_bits + last(reciprocal)), true)
+            end
         end
     elseif op === (^)
         base, exponent = args
         return polynomial_power_bits(base, unwrap_const(exponent), nonzero)
     elseif op === exp && unwrap_const(only(args)) === 0
-        return 1
+        return (1, true)
     end
-    return _INT_MAGNITUDE_BITS
+    return (_INT_MAGNITUDE_BITS, false)
 end
 
 function proof_polynomial(expr)
@@ -1001,8 +1013,12 @@ end
 function zero_equivalence_result(expr; nonzero = ())
     rewritten = strong_log_exp_simplify(expr)
     res = isknownzero(simplify(rewritten, expand = true))
-    if res && !isknownzero(rewritten) && polynomial_bits(expr, nonzero) < _INT_MAGNITUDE_BITS
-        isknownzero(SymbolicUtils.expand(proof_polynomial(expr))) && return res, nothing
+    if res && !isknownzero(rewritten)
+        bits, needs_rewrite = polynomial_bits(expr, nonzero)
+        if bits < _INT_MAGNITUDE_BITS &&
+                (!needs_rewrite || isknownzero(SymbolicUtils.expand(proof_polynomial(expr))))
+            return res, nothing
+        end
     end
     return res, !res
 end
