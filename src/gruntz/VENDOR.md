@@ -12,3 +12,8 @@ exports. Internal doctests import the bundled methods explicitly. Term
 construction uses the concrete term type in place of Julia's private
 `Base.typename` API. The SymbolicUtils adapter and the public dispatch live
 outside this directory.
+
+Monomial and series exponent keys compare by structure and hash by their text.
+Limit and parameter sign caches use structural sum keys. Certified bounds for
+atoms with rational arguments are memoized within one assumption context at
+its BigFloat precision and rounding mode.

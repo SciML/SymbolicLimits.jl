@@ -146,7 +146,7 @@ function cancel_base(s::Sum)
         mP, cP = first(P.t)
         c = get(N.t, mP, nothing)
         c === nothing && continue
-        skey(N) == skey(scaleS(P, c / cP)) && return constS(c / cP)
+        N == scaleS(P, c / cP) && return constS(c / cP)
     end
     return s
 end

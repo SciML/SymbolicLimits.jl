@@ -127,7 +127,7 @@ function solve_cases(run, ctx::Vector{Cond}, sub::Dict{String, Sum}, x::Atom, de
 end
 
 function same_value(a, b)
-    a isa Sum && b isa Sum && return skey(a) == skey(b)
+    a isa Sum && b isa Sum && return a == b
     a isa Infinity && b isa Infinity && return a.sign == b.sign
     a isa GruntzError && b isa GruntzError && return a.kind == b.kind && (a.kind !== :fail || a.msg == b.msg)
     return false
@@ -140,7 +140,7 @@ end
 function simplify(t::Split)
     rels, kids = copy(t.rels), copy(t.kids)
     i = findfirst(==(:!=), rels)
-    if i !== nothing && kids[i] isa Split && skey(kids[i].c) == skey(t.c) && all(in((:<, :>)), kids[i].rels)
+    if i !== nothing && kids[i] isa Split && kids[i].c == t.c && all(in((:<, :>)), kids[i].rels)
         k = kids[i]
         deleteat!(rels, i); deleteat!(kids, i)
         append!(rels, k.rels); append!(kids, k.kids)

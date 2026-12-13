@@ -26,7 +26,7 @@
 function lim_equal(a, b)
     (a isa Infinity && b isa Infinity) && return signof(a) == signof(b)
     # the same value written differently: -1/(c² - s²) and 1/(s² - c²) (SymPy #6364)
-    (a isa Sum && b isa Sum) && return skey(a) == skey(b) || zerostate(subS(a, b)) === true
+    (a isa Sum && b isa Sum) && return a == b || zerostate(subS(a, b)) === true
     return false
 end
 

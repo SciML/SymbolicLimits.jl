@@ -19,7 +19,7 @@ SymbolicLimits.with(SymbolicLimits._GRUNTZ_SYMBOLS => Dict{SymbolicUtils.BasicSy
         # A parameter can vanish in one case and be nonzero in the next.
         # The sign cache belongs to the case, and callers get a private copy.
         p = G.from_term(y)
-        key = (G.skey(p), true)
+        key = (p, true)
         for (relation, expected) in ((:>, [1]), (:(==), [0]), (:<, [-1]), (:>, [1]))
             conditions = [G.Cond(p, relation)]
             G.with_context(conditions, Dict{String, G.Sum}(), true, xa) do
