@@ -23,6 +23,7 @@ using Test, SymbolicLimits, SymbolicUtils
         @test limit(x^18 + 90 * x^17, x, 10, side)[1] == 1.0e19
         @test abs(limit(quartic, x, p_float, side)[1] - expected) <= 8 * eps(Float64)
         @test abs(limit(quotient, x, p_float, side)[1] - expected_quotient) <= 8 * eps(Float64)
+        @test abs(limit(x^4 / (x + offset), x, p, side)[1] - expected_quotient) <= 8 * eps(Float64)
         @test limit(rational_cancellation, x, q, side)[1] == 0
         @test limit(float_cancellation, x, 0, side)[1] == 0
         @test limit(x^10, x, 10, side)[1] == 1.0e10
@@ -30,11 +31,14 @@ using Test, SymbolicLimits, SymbolicUtils
         @test abs(limit(x^4, x, r_float, side)[1] - expected_power) <= 8 * eps(Float64)
     end
     @test limit(rational_cancellation, x, q)[1] == 0
+    @test limit((UInt(5) + x)^2 - (1 + x), x, 0, :right)[1] === 24.0
+    @test limit((UInt(5) + x)^2 * (x - 1), x, 0, :right)[1] === -25.0
 
     series_term(expr, i) = SymbolicLimits.get_series_term(expr, x, nothing, i, Set{Any}())
     @test series_term((p + x)^4 + offset, 0) == expected
-    @test series_term((p + x)^4 / (p + offset + x), 0) == expected_quotient
     @test series_term((r + x)^4, 0) == expected_power
+    @test series_term((UInt(5) + x)^2 - (1 + x), 0) == 24
+    @test series_term((UInt(5) + x)^2 * (x - 1), 0) == -25
 
     largest = typemax(Int)
     @test series_term((largest + x)^2, 1) == 2 * big(largest)

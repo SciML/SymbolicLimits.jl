@@ -600,13 +600,26 @@ function rewrite(
     t = h
     c = signed_limit_inf(s / t, x, assumptions)[1]
     @assert isfinite(c) && !isknownzero(c)
-    residual = s - c * t
-    return isknownzero(residual) ? ω^c : exp(residual) * ω^c
+    return exp(s - c * t) * ω^c # I wonder how this works with multiple variables...
 end
+
+signed_coefficient(x::Unsigned) = x <= typemax(Int) ? Int(x) : widen(signed(x))
+function signed_coefficient(x::Rational{T}) where {T <: Unsigned}
+    return signed_coefficient(numerator(x)) // signed_coefficient(denominator(x))
+end
+signed_coefficient(x) = x
+
+is_unsigned_coefficient(x) = x isa Unsigned || x isa Rational{<:Unsigned}
+is_signed_coefficient(x) = x isa Signed || x isa Rational{<:Signed}
 
 series_coefficient_op(op, checked_op, a, b) = op(a, b)
 
 function series_coefficient_op(op, checked_op, a::Union{Integer, Rational}, b::Union{Integer, Rational})
+    if (is_unsigned_coefficient(a) && is_signed_coefficient(b)) ||
+            (is_signed_coefficient(a) && is_unsigned_coefficient(b))
+        a = signed_coefficient(a)
+        b = signed_coefficient(b)
+    end
     try
         # Rational arithmetic already checks its intermediate operations.
         return a isa Integer && b isa Integer ? checked_op(a, b) : op(a, b)
@@ -628,8 +641,25 @@ function pow_series_coefficient(a::Integer, n)
     return iseven(n) ? square : mul_series_coefficients(square, a)
 end
 
+function is_structural_unit(expr)
+    value = unwrap_const(expr)
+    value isa Number && return value == 1
+    if is_exp(expr)
+        return isknownzero(only(arguments(expr)))
+    elseif ismul(expr)
+        return all(is_structural_unit, arguments(expr))
+    elseif isdiv(expr)
+        num, den = arguments(expr)
+        return is_structural_unit(num) && is_structural_unit(den)
+    elseif isterm(expr) && operation(expr) == ^
+        base, exponent = arguments(expr)
+        return unwrap_const(exponent) isa Real && is_structural_unit(base)
+    end
+    return false
+end
+
 function is_series_monomial(expr)
-    !iscall(expr) && return true
+    (!iscall(expr) || is_structural_unit(expr)) && return true
     (ismul(expr) || isdiv(expr)) && return all(is_series_monomial, arguments(expr))
     return isterm(expr) && operation(expr) == (^) && is_series_monomial(first(arguments(expr)))
 end
@@ -640,8 +670,13 @@ function is_series_polynomial(expr, ω)
     elseif isconstant(expr)
         value = unwrap_const(expr)
         return value isa Union{Integer, Rational, Float16, Float32, Float64} && isfinite(value)
+    elseif is_structural_unit(expr)
+        return true
     elseif isadd(expr) || ismul(expr)
         return all(arg -> is_series_polynomial(arg, ω), arguments(expr))
+    elseif isdiv(expr)
+        num, den = arguments(expr)
+        return is_series_polynomial(num, ω) && is_structural_unit(den)
     elseif isterm(expr) && operation(expr) == ^
         base, exponent = arguments(expr)
         n = unwrap_const(exponent)
@@ -714,6 +749,7 @@ function get_series_term(
             i == 0 ? expr : zero(Field)
         end
     elseif isterm(expr)
+        exact && is_structural_unit(expr) && return Int(i == 0)
         op = operation(expr)
         if op == log
             arg = only(arguments(expr))
@@ -837,12 +873,12 @@ function get_series_term(
         args = arguments(expr)
         @assert length(args) == 2
         num, den = args
+        exact && is_structural_unit(den) &&
+            return get_series_term(num, ω, h, i, assumptions, exact)
         num_exponent = get_leading_exponent(num, ω, h, assumptions)
         den_exponent = get_leading_exponent(den, ω, h, assumptions)
         den_leading_term = get_series_term(den, ω, h, den_exponent, assumptions)
         @assert !zero_equivalence(den_leading_term, assumptions)
-        # A missing term must not round an enclosing exact coefficient.
-        i + den_exponent < num_exponent && return zero(Field)
         sm = zero(Field)
         for j in num_exponent:(i + den_exponent)
             t_num = get_series_term(num, ω, h, j, assumptions)
@@ -861,7 +897,7 @@ function get_series_term(
             end
             sm += sm2 * t_num
         end
-        series_coefficient_op(/, /, sm, den_leading_term)
+        sm / den_leading_term
     else
         error("Unknown Expr type")
     end
