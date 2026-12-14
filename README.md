@@ -35,19 +35,39 @@ direction from which `var` approaches `h`. It may be one of `:left`, `:right`, o
 the two sides do not align, an `ArgumentError` is thrown. Side defaults to `:both` for finite `h`, `:left` for
 `h = Inf`, and `:right` for `h = -Inf`. `limit` throws an `ArgumentError` when no limit exists.
 
-## Breaking change for numeric callers
+## Symbolic results and numeric conversion
 
-Gruntz is now the sole algorithm. Some limits that returned a `Float64` in v1.2.3
-now return an exact symbolic term. For example, `limit(log(x), x, 2, :left)`
-returns `(log(2), Set{Any}())`. Evaluate closed terms before numeric conversion.
+`limit` returns exact, symbolic results. Floating-point inputs (`Float64`, `Float32`, `BigFloat`) are read as exact
+rationals, so rational limits come back as exact `Rational` values (`3//2`, not `1.5`), and closed limits can be
+symbolic expressions (`(-1//2)*exp(1)`, `log(2)`) rather than plain floating-point numbers.
+
+When the returned `value` is already a plain number (`Int`, `Rational`, or `Float64`), convert it with `Float64(value)`
+or `float(value)`:
 
 ```julia
 using SymbolicLimits, SymbolicUtils
 @syms x::Real
-value, conditions = limit(log(x), x, 2, :left)
-number = SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))
-@assert number === log(2.0)
+value, conditions = limit(1.5 * x / (x + 1), x, Inf)
+@assert value === 3 // 2
+@assert Float64(value) === 1.5
+@assert float(value) === 1.5
 ```
+
+When `value` is a symbolic expression, calling `Float64(value)` or `float(value)` directly raises a `MethodError`.
+Evaluate and unwrap closed terms first with `SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))`,
+then convert to `Float64`. That single call works uniformly for all closed results (rationals, integers, irrationals,
+and symbolic terms):
+
+```julia
+using SymbolicLimits, SymbolicUtils
+@syms x::Real
+value, conditions = limit(-exp(x) / 2, x, 1)
+number = Float64(SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true))))
+@assert number === -exp(1.0) / 2
+```
+
+For parameterized results, check `conditions` and substitute parameter values through the `Dict` passed to
+`SymbolicUtils.substitute` before unwrapping and converting to `Float64`.
 
 ## Demo
 
