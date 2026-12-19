@@ -193,6 +193,20 @@ end
 function closed_bounds(s::Sum)
     r = ratconst(s)
     r === nothing || return closed_bounds(r)
+    factored = common_factor(s)
+    if factored !== nothing
+        fs, rest = factored
+        acc = closed_bounds(rest)
+        for (a, e) in fs
+            acc === nothing && return nothing
+            b = closed_bounds(a)
+            b === nothing && return nothing
+            p = pow_bounds(b, e)
+            p === nothing && return nothing
+            acc = mul_bounds(acc, p)
+        end
+        return acc
+    end
     acc = closed_bounds(zero(Q))
     for (m, c) in s.t
         v = closed_bounds(c)
@@ -209,6 +223,37 @@ function closed_bounds(s::Sum)
         acc === nothing && return nothing
     end
     return acc
+end
+
+# The atoms in every term of `s`, each to its smallest power of one sign, and `s` divided
+# by their product. Bounds of the product are never wider than bounds of the expanded sum,
+# where each term widens the factor on its own: (1 - c) / (1 - c) for a tiny `1 - c`.
+function common_factor(s::Sum)
+    length(s.t) > 1 || return nothing
+    ms = collect(keys(s.t))
+    fs = Pair{Atom, Q}[]
+    for (a, e) in first(ms).fs
+        k = e
+        for m in ms
+            i = findfirst(p -> p.first == a, m.fs)
+            i === nothing && (k = zero(Q); break)
+            f = m.fs[i].second
+            sign(f) == sign(k) || (k = zero(Q); break)
+            abs(f) < abs(k) && (k = f)
+        end
+        iszero(k) || push!(fs, a => k)
+    end
+    isempty(fs) && return nothing
+    rest = Dict{Mono, Q}()
+    for (m, c) in s.t
+        d = Dict{Atom, Q}(m.fs)
+        for (a, k) in fs
+            v = d[a] - k
+            iszero(v) ? delete!(d, a) : (d[a] = v)
+        end
+        rest[mono(d)] = c
+    end
+    return fs, Sum(rest)
 end
 
 bounds_sign((lo, hi)::ConstantBounds) = lo > 0 ? 1 : hi < 0 ? -1 : lo == hi == 0 ? 0 : nothing
