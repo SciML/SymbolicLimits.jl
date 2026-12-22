@@ -52,3 +52,22 @@ end
     @test limit(x * (L(6) - L(2) - L(3)), x, Inf)[1] == 0
     @test limit(x * (L(big(3)^42 + 1) - 42L(3)), x, Inf)[1] == Inf
 end
+
+@testset "Signs certified without factoring" begin
+    # sin(e^400) lies in [-1, 1], so a^3 - a^4 <= 1 and atan(a^3 - a^4) <= π/4 < 1. Bounds of
+    # a^3 (1 - a) as a product only give a^3 - a^4 <= 2, and atan(2) > 1.
+    a = term(sin, E(400); type = Real)
+    p = term(atan, a^3 - a^4; type = Real)
+    @test isequal(limit(x * (p - 1), x, Inf), (-Inf, Set{Any}()))
+    @test isequal(limit(x * (p - 2), x, Inf), (-Inf, Set{Any}()))
+end
+
+@testset "Common monomial" begin
+    G = SymbolicLimits.Gruntz
+    a, b, d = G.leafatom.((:a, :b, :d))
+    m(ps...) = G.mono(Dict{G.Atom, G.Q}(ps...))
+    s(ms...) = G.Sum(Dict{G.Mono, G.Q}(k => 1 for k in ms))
+    @test G.common_monomial(s(m(a => 3, b => -2, d => 1), m(a => 2, b => -5, d => -1))) == m(a => 2, b => -2)
+    @test G.common_monomial(s(m(a => 1), m(b => 1))) == G.ONEMONO
+    @test G.common_monomial(s(m(a => 1))) == G.ONEMONO
+end
