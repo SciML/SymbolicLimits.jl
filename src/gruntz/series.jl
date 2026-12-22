@@ -269,7 +269,7 @@ function atanPS(a::PS, x::Atom, P::Q)
     k = addS(oneS(), mulS(c0, c0))
     # c^2 = -1: an argument written with real radicals of opposite signs that tends to ±i,
     # sqrt(b)/sqrt(-b), where atan is infinite (the inverse below would divide by 0)
-    (iszero(k) || numzero(k, x) === true) && throw(GruntzError(ATAN_POLE_MSG, :fail))
+    (iszero(k) || numzero(k, x) === true) && throw(GruntzError(ATAN_POLE_MSG, :complex_infinity))
     den = addPS(constPS(k), scalePS(u, c0))
     v = mulPS(u, powPS(den, Q(-1), P))
     return addPS(atanSeries(v, P), constPS(mkatan(c0)))

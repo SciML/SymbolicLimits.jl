@@ -228,14 +228,15 @@ function complex_limit(re, im_, xa::Atom)
         return re isa Sum ? cancel_base_inv(re) : re
     end
     (re isa Infinity || im_ isa Infinity) &&
-        throw(GruntzError("the limit is infinite, in a direction of the complex plane"))
+        throw(GruntzError("the limit is infinite, in a direction of the complex plane", :complex_infinity))
     return cancel_base_inv(addS(re, mulS(atomS(IM_ATOM), im_)))
 end
 
 function user_value(bd::Builder, L)
     L isa Infinity && return signof(L) > 0 ? Inf : -Inf
     if L isa GruntzError
-        return L.kind === :fail ? L : L.kind
+        # an infinite limit in a complex direction stays the error: its text says which limit
+        return L.kind in (:fail, :complex_infinity) ? L : L.kind
     end
     r = ratconst(L)
     r !== nothing && return num(r)

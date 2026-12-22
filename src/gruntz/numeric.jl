@@ -26,6 +26,10 @@ const BOUNDS_PRECISION = ScopedValue{Union{Nothing, Int}}(nothing)
 bounds_precision() = @something BOUNDS_PRECISION[] precision(BigFloat)
 bound_float(x, mode = RoundNearest) = BigFloat(x, mode; precision = bounds_precision())
 
+# The MPFR library Julia's `BigFloat` uses: on Julia 1.14 a lazily loaded library that
+# is not found by name on Windows.
+const libmpfr = Base.MPFR.libmpfr
+
 # MPFR operations here take their working precision and rounding explicitly.
 for (op, mpfr) in (
         (:bound_neg, :mpfr_neg), (:bound_exp, :mpfr_exp),
@@ -37,7 +41,7 @@ for (op, mpfr) in (
     )
     @eval function $op(x::BigFloat)
         z = BigFloat(; precision = precision(x))
-        ccall(($(QuoteNode(mpfr)), :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Cint), z, x, 0)
+        ccall(($(QuoteNode(mpfr)), libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Cint), z, x, 0)
         return z
     end
 end
@@ -48,20 +52,20 @@ for (op, mpfr) in (
     )
     @eval function $op(x::BigFloat, y::BigFloat)
         z = BigFloat(; precision = max(precision(x), precision(y)))
-        ccall(($(QuoteNode(mpfr)), :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Cint), z, x, y, 0)
+        ccall(($(QuoteNode(mpfr)), libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Cint), z, x, y, 0)
         return z
     end
 end
 
 function bound_pow(x::BigFloat, n::BigInt)
     z = BigFloat(; precision = precision(x))
-    ccall((:mpfr_pow_z, :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigInt}, Cint), z, x, n, 0)
+    ccall((:mpfr_pow_z, libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigInt}, Cint), z, x, n, 0)
     return z
 end
 
 function bound_floor(x::BigFloat)
     z = BigFloat(; precision = precision(x))
-    ccall((:mpfr_floor, :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}), z, x)
+    ccall((:mpfr_floor, libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}), z, x)
     return z
 end
 

@@ -129,7 +129,8 @@ end
 function same_value(a, b)
     a isa Sum && b isa Sum && return a == b
     a isa Infinity && b isa Infinity && return a.sign == b.sign
-    a isa GruntzError && b isa GruntzError && return a.kind == b.kind && (a.kind !== :fail || a.msg == b.msg)
+    a isa GruntzError && b isa GruntzError && return a.kind == b.kind &&
+        (!(a.kind in (:fail, :complex_infinity)) || a.msg == b.msg)
     return false
 end
 

@@ -87,7 +87,7 @@ function root_power(mt, n, e)
     return root === nothing ? nothing : isone(numerator(e)) ? root : root^numerator(e)
 end
 
-expr_build(op, args...) = Expr(:call, nameof(op), args...)
+expr_build(op, args...) = Expr(:call, nameof(op)::Symbol, args...)
 
 # Term types that are neither numbers nor callable (SymbolicUtils): a call on
 # plain numbers only is built with `maketerm` for the type of the variable, which
@@ -173,7 +173,7 @@ function input_ops(f)
     function walk(t)
         safe_iscall(t) || return
         op = op_or_name(t)
-        if op isa Function && nameof(op) === :lambertw
+        if op isa Function && nameof(op)::Symbol === :lambertw
             ops[:lambertw] = op
         elseif op === :lambertw && !(t isa Expr)     # SymEngine gives no operation: its module's
             m = parentmodule(typeof(t))
