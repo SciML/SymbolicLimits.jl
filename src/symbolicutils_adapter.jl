@@ -21,7 +21,7 @@ Gruntz.surely_free(t::BasicSymbolic) = issym(t)
 
 function _supported_operation(op)
     op isa Function || return false
-    name = nameof(op)
+    name = nameof(op)::Symbol
     return (isdefined(Base, name) && getfield(Base, name) === op) ||
         (isdefined(SpecialFunctions, name) && getfield(SpecialFunctions, name) === op)
 end
