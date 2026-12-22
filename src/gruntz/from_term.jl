@@ -113,7 +113,7 @@ function from_term(t)::Sum
     return v === nothing ? leafS(t) : v
 end
 
-opname(op) = op isa Symbol ? op : (op isa Function ? nameof(op) : Symbol(string(op)))
+opname(op) = op isa Symbol ? op : (op isa Function ? nameof(op)::Symbol : Symbol(string(op)))
 
 # abs of a power of a real number is the power of its abs, for the principal value of a
 # power of a negative number too: |b^e| = |b|^e for real e (|exp(e (log|b| + iπ))|). So
@@ -183,7 +183,7 @@ const INVERSES = Dict(
 )
 
 function apply_op(op, a::Vector{Sum})
-    n = op isa Symbol ? op : (op isa Function ? nameof(op) : Symbol(string(op)))
+    n = op isa Symbol ? op : (op isa Function ? nameof(op)::Symbol : Symbol(string(op)))
     na = length(a)
     half = Q(1) // 2
     return if n === :identity && na == 1       # SymbolicUtils wraps constants such as π
