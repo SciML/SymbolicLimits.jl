@@ -33,21 +33,29 @@ negate(a::Dict{String, Q}) = Dict{String, Q}(v => -t for (v, t) in a)
 
 
 # Fourier–Motzkin elimination: whether the inequalities have a real solution, the
-# monomials taken as independent variables. Each step eliminates the variable that
-# yields the fewest rows, ties broken by name. A system that grows too large is taken
-# to be feasible (nothing is pruned).
+# monomials taken as independent variables. Eliminating the cheapest variable first can
+# still lead to a costly later step, so the order of the rows is tried next. A system that
+# grows too large in both orders is taken to be feasible (nothing is pruned).
 function feasible(cs::Vector{Ineq})
+    r = eliminate(cs, cheapest_variable)
+    r === nothing && (r = eliminate(cs, first_variable))
+    return r === nothing || r
+end
+
+# Whether the inequalities have a real solution, eliminating the variable `pick` selects
+# until none is left; nothing if the system grows too large.
+function eliminate(cs::Vector{Ineq}, pick)
     while true
         cs = drop_constant_rows(cs)
         cs === nothing && return false
-        v = elimination_variable(cs)
-        v === nothing && return true
+        isempty(cs) && return true
+        v = pick(cs)
         pos, neg, rest = Ineq[], Ineq[], Ineq[]
         for c in cs
             t = get(c.a, v, Q(0))
             iszero(t) ? push!(rest, c) : t > 0 ? push!(pos, c) : push!(neg, c)
         end
-        length(rest) + length(pos) * length(neg) > 500 && return true
+        length(rest) + widemul(length(pos), length(neg)) > 500 && return nothing
         for p in pos, n in neg
             tp, tn = p.a[v], -n.a[v]
             a = Dict{String, Q}()
@@ -77,16 +85,17 @@ function drop_constant_rows(cs::Vector{Ineq})
     return out
 end
 
-# The variable whose elimination leaves the fewest rows (each of its p positive and n
-# negative rows replaced by p n rows), the least by name among those; nothing if none
-function elimination_variable(cs::Vector{Ineq})
+first_variable(cs::Vector{Ineq}) = first(u for (u, t) in first(cs).a if !iszero(t))
+
+# The variable whose elimination leaves the fewest rows (its p positive and n negative
+# rows are replaced by p n rows), the least by name among those
+function cheapest_variable(cs::Vector{Ineq})
     counts = Dict{String, Tuple{Int, Int}}()
     for c in cs, (u, t) in c.a
         iszero(t) && continue
         p, n = get(counts, u, (0, 0))
         counts[u] = t > 0 ? (p + 1, n) : (p, n + 1)
     end
-    isempty(counts) && return nothing
-    growth((u, (p, n))) = (p * n - p - n, u)
+    growth((u, (p, n))) = (widemul(p, n) - p - n, u)
     return first(argmin(growth, counts))
 end
