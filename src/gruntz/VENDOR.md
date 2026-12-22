@@ -21,9 +21,9 @@ the lower branch of `lambertw`, hypergeometric functions, `besselj` at `±∞`)
 through the new dependencies PolyLog, LambertW and HypergeometricFunctions, and
 are not included.
 
-Leaf keys escape the characters that separate the parts of a key, and constants
-have keys of their own, so a symbol never shares a key with an expression or a
-constant that prints the same.
+Leaf keys, of symbols and of constants, escape the characters that separate the
+parts of a key, and constants have keys of their own, so a leaf never shares a
+key with an expression or another kind of leaf that prints the same.
 
 SymbolicLimits hosts the code in its internal `Gruntz` submodule and formats it
 with Runic. The submodule entry file omits the upstream introduction and

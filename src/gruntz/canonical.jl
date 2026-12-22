@@ -57,8 +57,9 @@ skey(s::Sum) = isempty(s.t) ? "0" : join(sort!(String["$(c)*$(m.key)" for (m, c)
 # Characters that separate the parts of a key are escaped in names, so a name never reads as
 # a product, sum or function call. The unescaped "()" keeps constants and the internal
 # variable apart from symbols of the same name, such as :γ.
-leafatom(obj) = Atom(:leaf, obj, Any[], "L:" * escape_string(string(obj), "*+^(),"))
-constatom(c) = Atom(:leaf, c, Any[], "L:" * string(c) * "()")
+leafkey(obj) = "L:" * escape_string(string(obj), "*+^(),")
+leafatom(obj) = Atom(:leaf, obj, Any[], leafkey(obj))
+constatom(c) = Atom(:leaf, c, Any[], leafkey(c) * "()")
 funatom(h::Symbol, args::Vector{Sum}) =
     Atom(:fun, h, Any[args...], string(h, "(", join([skey(a) for a in args], ","), ")"))
 baseatom(s::Sum) = Atom(:base, nothing, Any[s], "B(" * skey(s) * ")")

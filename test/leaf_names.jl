@@ -2,6 +2,13 @@ using SymbolicLimits
 using Test
 const G = SymbolicLimits.Gruntz
 
+# √2 as a constant that prints like the key of γ * π
+struct ProductNamed <: AbstractIrrational end
+Base.show(io::IO, ::ProductNamed) = print(io, "γ()^1//1*L:π")
+Base.BigFloat(::ProductNamed; precision = Base.precision(BigFloat)) = sqrt(BigFloat(2; precision))
+Base.Float64(::ProductNamed) = sqrt(2.0)
+Base.Float32(::ProductNamed) = sqrt(2.0f0)
+
 @testset "Names that contain key separators" begin
     # Without escaping, each name reads as the expression it is compared with.
     for (name, ex) in (
@@ -32,4 +39,14 @@ end
     # The names pi and π mean the constant.
     @test G.gruntz_limit(:((pi - $π) * z), :z, Inf) == 0
     @test G.gruntz_limit(:((π - $π) * z), :z, Inf) == 0
+end
+
+@testset "Constants that print like an expression" begin
+    γ, c = Base.MathConstants.eulergamma, ProductNamed()
+    product = G.mulS(G.from_number(γ), G.from_number(π))
+    @test G.skey(product) != G.skey(G.from_number(c))
+    r = G.gruntz_limit(:(a + $π * $γ - $c + 1 / z), :z, Inf)
+    @test r != :a
+    at_one = Core.eval(Module(), Expr(:let, :(a = 1), r))
+    @test at_one ≈ 1 + π * γ - sqrt(2)
 end
