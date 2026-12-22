@@ -93,3 +93,39 @@ limit(x^70000/exp(x), x, Inf)[1]
 limit(log(log(x*exp(x*exp(x))+1))-exp(exp(log(log(x))+1/x)), x, Inf)[1]
 limit(sin(x)/x, x, 0)[1]
 ```
+
+# Performance
+
+`limit` computes every limit with the Gruntz algorithm. On the 149-case corpus of [PR #79](https://github.com/SciML/SymbolicLimits.jl/pull/79) (rational functions, the examples of Gruntz's thesis, exp/log, trigonometric limits at finite points, oscillatory limits, symbolic parameters and this package's tests), v1.3.0 returns the expected limit for 142 cases, against 60 for v1.2.3, which used a series-based method.
+
+## Warm calls
+
+Minimum of up to 35 `BenchmarkTools` samples per corpus case after its first call, single-threaded, Julia 1.12.7 on an Apple M2 Max. GruntzLimit.jl, whose code `limit` adapts, is called with `dir = :both` for two-sided limits at finite points; `limit` also returns the assumption set.
+
+| Warm time over the 149 cases | SymbolicLimits v1.3.0 | GruntzLimit.jl 1.9.1 |
+|:---|---:|---:|
+| Median | 0.66 ms | 0.68 ms |
+| Sum | 939 ms | 1003 ms |
+
+## Compared with v1.2.3
+
+Measured for [PR #79](https://github.com/SciML/SymbolicLimits.jl/pull/79) on Julia 1.12.4. v1.2.3 fails in under 0.2 ms on most of the inputs it does not support, so the all-case median is lower for it.
+
+| Measurement | v1.2.3 | v1.3.0 |
+|:---|---:|---:|
+| Median warm time, the 60 corpus cases both solve | 23.3 ms | 0.61 ms |
+| Median warm time, all 149 corpus cases | 0.154 ms | 0.754 ms |
+| `using SymbolicLimits` in a fresh process | 0.28–0.50 s | 0.19–0.20 s |
+| First call, `limit(x^2 / exp(x), x, Inf)` | 7.3–13.5 s | 2.4–2.5 s |
+| First call on the next new expression | 4.3–7.1 s | 1.2–1.3 s |
+
+Median warm times of `SUITE["limit"]` in `benchmark/benchmarks.jl`, measured on one shared machine:
+
+| Case | Expression | v1.2.3 (ms) | v1.3.0 (ms) |
+|:---|:---|---:|---:|
+| `reciprocal` | `limit(-1 / x, x, Inf)` | 3.379 | 0.199 |
+| `log_ratio` | `limit(-x / log(x), x, Inf)` | 5.022 | 0.439 |
+| `exp_nested` | `limit(exp(x + exp(-x)) - exp(x), x, Inf)` | 45.838 | 1.838 |
+| `poly_over_exp` | `limit(x^7 / exp(x), x, Inf)` | 10.061 | 0.904 |
+| `poly_log` | `limit(x^2 / (x^2 + log(x)), x, Inf)` | 15.092 | 0.919 |
+| `neg_inf` | `limit(x * exp(x), x, -Inf)` | 8.914 | 0.855 |
