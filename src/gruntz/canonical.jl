@@ -54,12 +54,16 @@ atomS(a::Atom) = monoS(Mono(Pair{Atom, Q}[a => Q(1)]), Q(1))
 
 skey(s::Sum) = isempty(s.t) ? "0" : join(sort!(String["$(c)*$(m.key)" for (m, c) in s.t]), "+")
 
-leafatom(obj) = Atom(:leaf, obj, Any[], "L:" * string(obj))
+# Characters that separate the parts of a key are escaped in names, so a name never reads as
+# a product, sum or function call. The unescaped "()" keeps constants and the internal
+# variable apart from symbols of the same name, such as :γ.
+leafatom(obj) = Atom(:leaf, obj, Any[], "L:" * escape_string(string(obj), "*+^(),"))
+constatom(c) = Atom(:leaf, c, Any[], "L:" * string(c) * "()")
 funatom(h::Symbol, args::Vector{Sum}) =
     Atom(:fun, h, Any[args...], string(h, "(", join([skey(a) for a in args], ","), ")"))
 baseatom(s::Sum) = Atom(:base, nothing, Any[s], "B(" * skey(s) * ")")
 
-const WLEAF = leafatom(:__gruntz_w__)
+const WLEAF = constatom(:__gruntz_w__)
 
 mono(d::Dict{Atom, Q}) = Mono(sort!(collect(d); by = p -> p.first.key))
 

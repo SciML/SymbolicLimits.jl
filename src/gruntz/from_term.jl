@@ -27,7 +27,7 @@ function from_number(t)
     t isa Integer && return constS(Q(t))
     t isa Rational && return constS(Q(t))
     if t isa AbstractIrrational
-        return t === ℯ ? mkexp(oneS()) : atomS(leafatom(t))
+        return t === ℯ ? mkexp(oneS()) : atomS(constatom(t))
     end
     if t isa AbstractFloat
         isfinite(t) || throw(GruntzError("non-finite number in expression"))

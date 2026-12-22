@@ -417,7 +417,7 @@ end
 # At c = 0, Si(u) = sum_k (-1)^k u^(2k+1) / ((2k+1) (2k+1)!) and
 # Ci(u) = γ + log(u) + sum_(k>=1) (-1)^k u^(2k) / (2k (2k)!). An argument that tends to
 # ±oo was rewritten with fsi, gsi or dawson.
-const EULER = atomS(leafatom(Base.MathConstants.eulergamma))   # as `from_number` makes it
+const EULER = atomS(constatom(Base.MathConstants.eulergamma))   # as `from_number` makes it
 function specialPS(h::Symbol, a::PS, logw::Sum, P::Q)
     isempty(a.c) && throw(NeedMorePrecision())
     sign(val(a)) < 0 && throw(GruntzError("internal error: $h of an unbounded argument"))
