@@ -11,7 +11,7 @@ updates:
       - "/"
       - "/docs"
       - "/test"
-      - "/test/jet"
+      - "/test/qa"
     schedule:
       interval: "daily"
     groups:
