@@ -33,9 +33,12 @@ is correct if the assumptions all hold. For example, the limit of `sin(a*x)/sin(
 zero is `a/b` under the assumption `b != 0`. Assumptions can also restrict the real domain
 of the input, even when the limit value is constant.
 
-Closed results can be exact symbolic terms. For example, the first component of
-`limit(log(x), x, 2, :left)` is symbolic `log(2)`. To obtain its numeric value, use
-`SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))`.
+Results are exact and symbolic. Floating-point inputs are read as exact rationals, so
+`limit(1.5 * x / (x + 1), x, Inf)[1]` returns `3//2`, and closed limits can be symbolic
+terms such as `log(2)` or `(-1//2)*exp(1)`. Exact numeric results convert to `Float64` with
+`Float64(value)` or `float(value)`, while symbolic terms require folding first; any closed
+result converts to `Float64` via
+`Float64(SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true))))`.
 
 # Throws
 

@@ -32,27 +32,57 @@ julia> limit((sin(x) - sin(a)) / (x - a), x, a)[1]
 cos(a)
 ```
 
-## Breaking change for numeric callers
+## Symbolic results and numeric conversion
 
-Gruntz is the only limit algorithm. A closed limit can now be an exact symbolic
-term. In v1.2.3, the example below returned the `Float64` value `0.6931471805599453`
-with the trivial assumption `true`. Directly calling `Float64(value)` on the new
-symbolic result raises a `MethodError`. Evaluate the closed term first.
+`limit` returns exact, symbolic results. Floating-point inputs (`Float64`, `Float32`,
+`BigFloat`) are read as exact rationals, so rational limits come back as exact `Rational`
+values (`3//2`, not `1.5`), and closed limits can be symbolic expressions (`(-1//2)*exp(1)`,
+`log(2)`) rather than plain floating-point numbers.
+
+When the returned `value` is already a plain number (`Int`, `Rational`, or `Float64`),
+convert it with `Float64(value)` or `float(value)`:
 
 ```jldoctest
 julia> using SymbolicLimits, SymbolicUtils
 
 julia> @syms x::Real;
 
-julia> value, conditions = limit(log(x), x, 2, :left)
+julia> value, conditions = limit(1.5 * x / (x + 1), x, Inf)
+(3//2, Set{Any}())
+
+julia> Float64(value)
+1.5
+
+julia> float(value)
+1.5
+```
+
+When `value` is a symbolic expression, calling `Float64(value)` or `float(value)` directly
+raises a `MethodError`. Evaluate and unwrap closed terms first with
+`SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))`,
+then convert to `Float64`. That single call works uniformly for all closed results
+(rationals, integers, irrationals, and symbolic terms):
+
+```jldoctest
+julia> using SymbolicLimits, SymbolicUtils
+
+julia> @syms x::Real;
+
+julia> value, conditions = limit(-exp(x) / 2, x, 1)
+((-1//2)*exp(1), Set{Any}())
+
+julia> Float64(SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true))))
+-1.3591409142295225
+
+julia> log_val, _ = limit(log(x), x, 2, :left)
 (log(2), Set{Any}())
 
-julia> SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))
+julia> Float64(SymbolicUtils.unwrap_const(SymbolicUtils.substitute(log_val, Dict(); fold = Val(true))))
 0.6931471805599453
 ```
 
-For parameterized results, check the conditions and substitute the parameter
-values before converting the result to a number.
+For parameterized results, check `conditions` and substitute parameter values in the `Dict`
+passed to `SymbolicUtils.substitute` before unwrapping and converting to `Float64`.
 
 ## Supported expressions
 

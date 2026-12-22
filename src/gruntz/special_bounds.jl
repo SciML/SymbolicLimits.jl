@@ -292,7 +292,7 @@ end
 
 function bessel_j_integer(x::BigFloat, order::Clong)
     z = BigFloat(; precision = precision(x))
-    ccall((:mpfr_jn, :libmpfr), Cint, (Ref{BigFloat}, Clong, Ref{BigFloat}, Cint), z, order, x, 0)
+    ccall((:mpfr_jn, libmpfr), Cint, (Ref{BigFloat}, Clong, Ref{BigFloat}, Cint), z, order, x, 0)
     return z
 end
 
@@ -368,7 +368,7 @@ end
 
 function upper_gamma(a::BigFloat, x::BigFloat)
     value = BigFloat(; precision = max(precision(a), precision(x)))
-    ccall((:mpfr_gamma_inc, :libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Cint), value, a, x, 0)
+    ccall((:mpfr_gamma_inc, libmpfr), Cint, (Ref{BigFloat}, Ref{BigFloat}, Ref{BigFloat}, Cint), value, a, x, 0)
     return value
 end
 
