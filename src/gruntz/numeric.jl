@@ -217,7 +217,36 @@ function refine_bounds(f, s::Sum)
     bits = bounds_precision()
     b = constant_bounds(s, bits)
     b !== nothing && f(b) && return b
-    return bits < 512 ? constant_bounds(s, 512) : b
+    if bits < 512
+        b = constant_bounds(s, 512)
+        b !== nothing && f(b) && return b
+    end
+    c = with(() -> factored_bounds(s), BOUNDS_PRECISION => max(bits, 512))
+    return c !== nothing && f(c) ? c : b
+end
+
+# Bounds of `s` as the product of the monomial common to its terms and the remaining sum.
+# Bounding each term on its own widens the common monomial once per term, which hides the
+# value of (1 - c) / (1 - c) for a tiny 1 - c.
+function factored_bounds(s::Sum)
+    p = common_monomial(s)
+    isempty(p.fs) && return nothing
+    q = powMono(p, Q(-1))
+    a = closed_bounds(Sum(Dict{Mono, Q}(mulMono(m, q) => c for (m, c) in s.t)))
+    b = closed_bounds(monoS(p, Q(1)))
+    return a === nothing || b === nothing ? nothing : mul_bounds(a, b)
+end
+
+# The atoms whose exponents in all terms of `s` have one sign, each to the smallest of them.
+function common_monomial(s::Sum)
+    length(s.t) > 1 || return ONEMONO
+    powers = [Dict{Atom, Q}(m.fs) for m in keys(s.t)]
+    fs = Pair{Atom, Q}[]
+    for (a, _) in first(keys(s.t)).fs
+        lo, hi = extrema(get(d, a, zero(Q)) for d in powers)
+        lo > 0 ? push!(fs, a => lo) : hi < 0 && push!(fs, a => hi)
+    end
+    return Mono(fs)
 end
 
 surely_free(h) = !(h isa Number)
