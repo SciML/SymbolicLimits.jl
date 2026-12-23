@@ -51,7 +51,7 @@ realC(s::Sum) = CS(s, zeroS())
 isrealC(z::CS) = iszero(z.im)
 
 # i in results (see `user_value`)
-const IM_ATOM = leafatom(im)
+const IM_ATOM = constatom(im)
 
 # A number c in a complex leaf, printed as "-2 - 3*im" (SymEngine), "(0 + 1im)"
 # (SymbolicUtils) or "im"; nothing otherwise

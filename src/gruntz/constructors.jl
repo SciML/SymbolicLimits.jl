@@ -117,7 +117,7 @@ function mklog(s::Sum)
     return atomS(funatom(:log, Sum[s]))
 end
 
-const PI_ATOM = leafatom(π)
+const PI_ATOM = constatom(π)
 
 # q for a constant q*π, q rational; otherwise nothing
 function piratio(s::Sum)
@@ -427,7 +427,7 @@ function mkpolygamma(k::Int, c::Sum)
         return addS(mkpolygamma(k, oneS()), constS(Q((-1)^k * factorial(big(k))) * s))
     end
     if r == 1
-        k == 0 && return negS(atomS(leafatom(Base.MathConstants.eulergamma)))
+        k == 0 && return negS(atomS(constatom(Base.MathConstants.eulergamma)))
         if isodd(k)
             n = (k + 1) ÷ 2
             z = Q((-1)^(n + 1)) * bernoulli(2n) * Q(2)^(2n) / (2 * factorial(big(2n)))
