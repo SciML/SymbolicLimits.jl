@@ -34,14 +34,18 @@ negate(a::Dict{String, Q}) = Dict{String, Q}(v => -t for (v, t) in a)
 
 # Fourier–Motzkin elimination: whether the inequalities have a real solution, the
 # monomials taken as independent variables. Eliminating the cheapest variable first can
-# still lead to a costly later step, so the order of the rows is tried next. Rows that
-# `drop_one_sided` removes can change either order, so both are tried with all rows too. A
-# system that grows too large each time is taken to be feasible (nothing is pruned).
+# still lead to a costly later step, so the variables of the first row are tried next: the
+# least by name, the greatest, and the first in the order of the Dict. That order differs
+# between Julia versions, so it comes last. Rows that `drop_one_sided` removes can change
+# each order, so every order is tried with all rows. A system that grows too large each
+# time is taken to be feasible (nothing is pruned).
 function feasible(cs::Vector{Ineq})
     rest = drop_one_sided(cs)
     r = eliminate(rest, cheapest_variable)
     r === nothing && length(rest) < length(cs) && (r = eliminate(cs, cheapest_variable))
-    r === nothing && (r = eliminate(cs, first_variable))
+    for pick in (minimum, maximum, first)
+        r === nothing && (r = eliminate(cs, rows -> first_row_variable(pick, rows)))
+    end
     return r === nothing || r
 end
 
@@ -92,7 +96,8 @@ end
 # replaced by p n rows. The product can exceed typemax(Int) on 32-bit systems.
 row_count(rest, p, n) = rest + widemul(p, n)
 
-first_variable(cs::Vector{Ineq}) = first(u for (u, t) in first(cs).a if !iszero(t))
+# The variable that `pick` selects from those in the first row
+first_row_variable(pick, cs::Vector{Ineq}) = pick(u for (u, t) in first(cs).a if !iszero(t))
 
 # The variable whose elimination leaves the fewest rows, the least by name among those
 function cheapest_variable(cs::Vector{Ineq})

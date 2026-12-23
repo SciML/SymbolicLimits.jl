@@ -69,8 +69,9 @@ end
     @test !G.feasible([row(0; a = 1, b = 0), row(0; a = -1), row(0; b = 1)])
 end
 
-# In both systems the first row has a variable of one sign, u. Without that row both orders
-# grow too large; with it, the order of the rows shows that the sum is positive.
+# In both systems the first row has a variable of one sign, u. Without that row all orders
+# grow too large; with it, eliminating a variable of the sum first shows that the sum is
+# positive. The name of u decides whether it comes before or after those.
 @testset "Order of the rows with a variable of one sign" begin
     coeffs = [
         (0, 1, 0, 0, 1, 1), (1, 1, 0, 0, 0, 1), (0, 0, 1, -1, 0, 0), (0, 1, 0, 1, 0, 0),
@@ -78,22 +79,27 @@ end
         (-2, -2, 1, 1, 0, 14), (-1, -2, 1, -1, 0, 15), (-1, 2, 1, -2, 0, 16),
         (1, -1, -2, -1, 0, 17), (1, 2, 2, 1, 0, 18),
     ]
-    names = (:a27, :b14, :c43, :d37, :u42)
-    # b14 + c43 is the sum of rows 3 and 4.
-    signs = map(coeffs) do r
-        Expr(:call, :+, r[end], (:($c * $n) for (c, n) in zip(r, names) if c != 0)...) => :positive
+    for u in (:u42, :aux1)
+        names = (:a27, :b14, :c43, :d37, u)
+        # b14 + c43 is the sum of rows 3 and 4.
+        signs = map(coeffs) do r
+            Expr(:call, :+, r[end], (:($c * $n) for (c, n) in zip(r, names) if c != 0)...) => :positive
+        end
+        @test G.gruntz_limit(:((b14 + c43) * x), :x, Inf; signs) == Inf
+        @test only(G.gruntz_cases(:((b14 + c43) * x), :x, Inf; signs)).second == Inf
     end
-    @test G.gruntz_limit(:((b14 + c43) * x), :x, Inf; signs) == Inf
 
-    signs = Pair{Any, Symbol}[:(p + q + u) => :positive]
-    for (ex, ks) in (
-            :d => 1:7, :(-d) => 1:6, :(d + e) => 1:19, :(d - e) => 1:10, :(-d - e) => 1:9,
-            :(p + q) => 0:19, :(-p - q) => 1:19,
-        )
-        append!(signs, [:($ex + $k) => :positive for k in ks])
+    for u in (:u, :a1)
+        signs = Pair{Any, Symbol}[:(p + q + $u) => :positive]
+        for (ex, ks) in (
+                :d => 1:7, :(-d) => 1:6, :(d + e) => 1:19, :(d - e) => 1:10, :(-d - e) => 1:9,
+                :(p + q) => 0:19, :(-p - q) => 1:19,
+            )
+            append!(signs, [:($ex + $k) => :positive for k in ks])
+        end
+        @test G.gruntz_limit(:((p + q) * x), :x, Inf; signs) == Inf
+        @test only(G.gruntz_cases(:((p + q) * x), :x, Inf; signs)).second == Inf
     end
-    @test G.gruntz_limit(:((p + q) * x), :x, Inf; signs) == Inf
-    @test only(G.gruntz_cases(:((p + q) * x), :x, Inf; signs)).second == Inf
 end
 
 @testset "Assumptions from the issue in both orders" begin
