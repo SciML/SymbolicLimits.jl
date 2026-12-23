@@ -96,11 +96,11 @@ limit(sin(x)/x, x, 0)[1]
 
 # Performance
 
-`limit` computes every limit with the Gruntz algorithm. On the 149-case corpus of [PR #79](https://github.com/SciML/SymbolicLimits.jl/pull/79) (rational functions, the examples of Gruntz's thesis, exp/log, trigonometric limits at finite points, oscillatory limits, symbolic parameters and this package's tests), v1.3.0 returns the expected limit for 142 cases, against 60 for v1.2.3, which used a series-based method.
+On the 149-case corpus of [PR #79](https://github.com/SciML/SymbolicLimits.jl/pull/79) (rational functions, the examples of Gruntz's thesis, exp/log, trigonometric limits at finite points, oscillatory limits, symbolic parameters and this package's tests), v1.3.0 returns the expected limit for 142 cases, against 60 for v1.2.3, which used a series-based method.
 
 ## Warm calls
 
-Minimum of up to 35 `BenchmarkTools` samples per corpus case after its first call, single-threaded, Julia 1.12.7 on an Apple M2 Max. GruntzLimit.jl, whose code `limit` adapts, is called with `dir = :both` for two-sided limits at finite points; `limit` also returns the assumption set.
+Minimum of up to 35 `BenchmarkTools` samples per corpus case after its first call, single-threaded, Julia 1.12.7 on an Apple M2 Max. The cases are in [`benchmark/corpus.tsv`](https://github.com/SciML/SymbolicLimits.jl/blob/main/benchmark/corpus.tsv), and [`benchmark/corpus.jl`](https://github.com/SciML/SymbolicLimits.jl/blob/main/benchmark/corpus.jl) measures them for either package. A case that throws counts with the time to its error. GruntzLimit.jl, whose code `limit` adapts, is called with `dir = :both` for two-sided limits at finite points; `limit` also returns the assumption set.
 
 | Warm time over the 149 cases | SymbolicLimits v1.3.0 | GruntzLimit.jl 1.9.1 |
 |:---|---:|---:|

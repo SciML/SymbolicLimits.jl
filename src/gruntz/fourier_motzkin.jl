@@ -34,10 +34,13 @@ negate(a::Dict{String, Q}) = Dict{String, Q}(v => -t for (v, t) in a)
 
 # Fourier–Motzkin elimination: whether the inequalities have a real solution, the
 # monomials taken as independent variables. Eliminating the cheapest variable first can
-# still lead to a costly later step, so the order of the rows is tried next. A system that
-# grows too large in both orders is taken to be feasible (nothing is pruned).
+# still lead to a costly later step, so the order of the rows is tried next. Rows that
+# `drop_one_sided` removes can change either order, so both are tried with all rows too. A
+# system that grows too large each time is taken to be feasible (nothing is pruned).
 function feasible(cs::Vector{Ineq})
-    r = eliminate(cs, cheapest_variable)
+    rest = drop_one_sided(cs)
+    r = eliminate(rest, cheapest_variable)
+    r === nothing && length(rest) < length(cs) && (r = eliminate(cs, cheapest_variable))
     r === nothing && (r = eliminate(cs, first_variable))
     return r === nothing || r
 end
@@ -55,7 +58,7 @@ function eliminate(cs::Vector{Ineq}, pick)
             t = get(c.a, v, Q(0))
             iszero(t) ? push!(rest, c) : t > 0 ? push!(pos, c) : push!(neg, c)
         end
-        length(rest) + widemul(length(pos), length(neg)) > 500 && return nothing
+        row_count(length(rest), length(pos), length(neg)) > 500 && return nothing
         for p in pos, n in neg
             tp, tn = p.a[v], -n.a[v]
             a = Dict{String, Q}()
@@ -85,17 +88,52 @@ function drop_constant_rows(cs::Vector{Ineq})
     return out
 end
 
+# The rows left after eliminating a variable with p positive and n negative rows, which are
+# replaced by p n rows. The product can exceed typemax(Int) on 32-bit systems.
+row_count(rest, p, n) = rest + widemul(p, n)
+
 first_variable(cs::Vector{Ineq}) = first(u for (u, t) in first(cs).a if !iszero(t))
 
-# The variable whose elimination leaves the fewest rows (its p positive and n negative
-# rows are replaced by p n rows), the least by name among those
+# The variable whose elimination leaves the fewest rows, the least by name among those
 function cheapest_variable(cs::Vector{Ineq})
+    growth((u, (p, n))) = (row_count(-p - n, p, n), u)
+    return first(argmin(growth, sign_counts(cs)))
+end
+
+# The numbers of rows in which each variable has a positive and a negative coefficient
+function sign_counts(cs::Vector{Ineq})
     counts = Dict{String, Tuple{Int, Int}}()
     for c in cs, (u, t) in c.a
         iszero(t) && continue
         p, n = get(counts, u, (0, 0))
         counts[u] = t > 0 ? (p + 1, n) : (p, n + 1)
     end
-    growth((u, (p, n))) = (widemul(p, n) - p - n, u)
-    return first(argmin(growth, counts))
+    return counts
+end
+
+# The rows without those that have a variable of only one sign: a large enough value of it
+# satisfies them. Dropping them can leave another variable with one sign, and so on; each
+# variable is visited once.
+function drop_one_sided(cs::Vector{Ineq})
+    counts = sign_counts(cs)
+    rows = Dict{String, Vector{Int}}(u => Int[] for u in keys(counts))
+    for (i, c) in enumerate(cs), (u, t) in c.a
+        iszero(t) || push!(rows[u], i)
+    end
+    one_sided((p, n)) = iszero(p) || iszero(n)
+    kept = trues(length(cs))
+    queue = [u for (u, signs) in counts if one_sided(signs)]
+    while !isempty(queue)
+        for i in rows[pop!(queue)]
+            kept[i] || continue
+            kept[i] = false
+            for (u, t) in cs[i].a
+                iszero(t) && continue
+                p, n = counts[u]
+                counts[u] = t > 0 ? (p - 1, n) : (p, n - 1)
+                one_sided((p, n)) || !one_sided(counts[u]) || push!(queue, u)
+            end
+        end
+    end
+    return cs[kept]
 end

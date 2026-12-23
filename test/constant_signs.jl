@@ -70,4 +70,8 @@ end
     @test G.common_monomial(s(m(a => 3, b => -2, d => 1), m(a => 2, b => -5, d => -1))) == m(a => 2, b => -2)
     @test G.common_monomial(s(m(a => 1), m(b => 1))) == G.ONEMONO
     @test G.common_monomial(s(m(a => 1))) == G.ONEMONO
+    # One long product with short ones
+    long = [G.leafatom(Symbol(:c, i)) => 1 for i in 1:200]
+    @test G.common_monomial(s(m(long...), m.(long[2:end])...)) == G.ONEMONO
+    @test G.common_monomial(s(m(long..., a => 3), (m(p, a => 2) for p in long)...)) == m(a => 2)
 end

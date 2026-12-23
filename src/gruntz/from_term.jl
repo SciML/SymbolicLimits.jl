@@ -183,7 +183,7 @@ const INVERSES = Dict(
 )
 
 function apply_op(op, a::Vector{Sum})
-    n = op isa Symbol ? op : (op isa Function ? nameof(op)::Symbol : Symbol(string(op)))
+    n = opname(op)
     na = length(a)
     half = Q(1) // 2
     return if n === :identity && na == 1       # SymbolicUtils wraps constants such as π

@@ -940,6 +940,21 @@ function series(s::Sum, w::Atom, logw::Sum, P::Q, x::Atom)::PS
     return acc
 end
 
+# The terms of `s` grouped by their factors that satisfy `isvar`: these factors => the sum
+# of the remaining ones, each with its coefficient.
+function group_terms(isvar, s::Sum)
+    groups = Dict{Mono, Dict{Mono, Q}}()
+    for (m, c) in s.t
+        vars, rest = Pair{Atom, Q}[], Pair{Atom, Q}[]
+        for p in m.fs
+            push!(isvar(p.first) ? vars : rest, p)
+        end
+        g = get!(() -> Dict{Mono, Q}(), groups, Mono(vars))
+        g[Mono(rest)] = c            # the terms of a group differ in their remaining factors
+    end
+    return Dict{Mono, Sum}(k => Sum(g) for (k, g) in groups)
+end
+
 # When splitting into cases, an expression in x is zero if every group of terms
 # sharing the same factors in x has a zero constant coefficient.
 function numzero(s::Sum, x::Atom)
@@ -949,12 +964,7 @@ function numzero(s::Sum, x::Atom)
         return z
     end
     CONTEXT[].cases || return false
-    groups = Dict{Mono, Sum}()
-    for (m, c) in s.t
-        k = Mono(filter(p -> hasleaf(p.first, x.key), m.fs))
-        groups[k] = addS(get(groups, k, zeroS()), monoS(Mono(filter(p -> !hasleaf(p.first, x.key), m.fs)), c))
-    end
-    zs = [zerostate(g) for g in values(groups)]
+    zs = [zerostate(g) for g in values(group_terms(a -> hasleaf(a, x.key), s))]
     any(z -> z === false, zs) && return false
     i = findfirst(z -> z isa NeedSign, zs)
     i === nothing || throw(zs[i])
@@ -988,23 +998,15 @@ const LEADTERM_MAXP = Q(64)
 function drop_zero_groups(f::Sum, w::Atom, x::Atom)
     CONTEXT[].cases && return f
     length(f.t) > 1 || return f
-    var(a) = hasleaf(a, x.key) || hasleaf(a, w.key)
-    groups = Dict{Mono, Sum}()
-    for (m, c) in f.t
-        k = Mono(filter(p -> var(p.first), m.fs))
-        groups[k] = addS(get(groups, k, zeroS()), monoS(Mono(filter(p -> !var(p.first), m.fs)), c))
-    end
+    groups = group_terms(a -> hasleaf(a, x.key) || hasleaf(a, w.key), f)
     length(groups) == length(f.t) && return f      # nothing to combine
-    out = zeroS()
-    changed = false
-    for (k, g) in groups
-        if length(g.t) > 1 && zerostate(g) === true
-            changed = true
-            continue
-        end
-        out = addS(out, mulS(monoS(k, Q(1)), g))
+    kept = filter(((_, g),) -> !(length(g.t) > 1 && zerostate(g) === true), groups)
+    length(kept) == length(groups) && return f
+    out = Dict{Mono, Q}()
+    for (k, g) in kept
+        add_terms!(out, mulS(monoS(k, QONE), g))
     end
-    return changed ? out : f
+    return Sum(out)
 end
 
 function leadterm(f::Sum, w::Atom, logw::Sum, x::Atom; maxP::Q = LEADTERM_MAXP)

@@ -51,7 +51,7 @@ realC(s::Sum) = CS(s, zeroS())
 isrealC(z::CS) = iszero(z.im)
 
 # i in results (see `user_value`)
-const IM_ATOM = constatom(im)
+const IM_ATOM = markeratom(im)
 
 # A number c in a complex leaf, printed as "-2 - 3*im" (SymEngine), "(0 + 1im)"
 # (SymbolicUtils) or "im"; nothing otherwise
@@ -193,7 +193,7 @@ csin(a::CS) = CS(mulS(mksin(a.re), apply_op(:cosh, Sum[a.im])), mulS(mkcos(a.re)
 ccos(a::CS) = CS(mulS(mkcos(a.re), apply_op(:cosh, Sum[a.im])), negS(mulS(mksin(a.re), apply_op(:sinh, Sum[a.im]))))
 
 function apply_op_c(op, a::Vector{CS})::CS
-    n = op isa Symbol ? op : (op isa Function ? nameof(op)::Symbol : Symbol(string(op)))
+    n = opname(op)
     na = length(a)
     # parts of a complex number, real or not
     n === :real && na == 1 && return realC(a[1].re)

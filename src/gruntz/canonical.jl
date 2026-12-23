@@ -83,16 +83,19 @@ function skey(s::Sum)
 end
 
 # Characters that separate the parts of a key are escaped in names, so a name never reads as
-# a product, sum or function call. The unescaped "()" keeps constants and the internal
-# variable apart from symbols of the same name, such as :γ.
+# a product, sum or function call. The unescaped parentheses keep constants apart from
+# symbols of the same name, such as :γ. They hold the type of a constant that is not an
+# `Irrational`, which can print like one, and "^" for the internal variable and im.
 leafkey(obj) = "L:" * escape_string(string(obj), "*+^(),")
 leafatom(obj) = Atom(:leaf, obj, Any[], leafkey(obj))
-constatom(c) = Atom(:leaf, c, Any[], leafkey(c) * "()")
+constatom(c::Irrational) = Atom(:leaf, c, Any[], leafkey(c) * "()")
+constatom(c) = Atom(:leaf, c, Any[], leafkey(c) * "(" * escape_string(string(typeof(c)), "*+^(),") * ")")
+markeratom(c) = Atom(:leaf, c, Any[], leafkey(c) * "(^)")
 funatom(h::Symbol, args::Vector{Sum}) =
     Atom(:fun, h, Any[args...], string(h, "(", join([skey(a) for a in args], ","), ")"))
 baseatom(s::Sum) = Atom(:base, nothing, Any[s], "B(" * skey(s) * ")")
 
-const WLEAF = constatom(:__gruntz_w__)
+const WLEAF = markeratom(:__gruntz_w__)
 
 mono(d::Dict{Atom, Q}) = Mono(sort!(collect(d); by = p -> p.first.key))
 
