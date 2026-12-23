@@ -1,6 +1,5 @@
 [Core]
 versions = ["lts", "1", "pre"]
-os = ["ubuntu-latest", "macOS-latest", "windows-latest"]
 
 ["Core 32-bit"]
 group = "Core"
