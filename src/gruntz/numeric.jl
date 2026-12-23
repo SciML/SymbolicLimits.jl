@@ -261,10 +261,12 @@ end
 # The atoms whose exponents in all terms of `s` have one sign, each to the smallest of them.
 function common_monomial(s::Sum)
     length(s.t) > 1 || return ONEMONO
+    shortest = argmin(m -> length(m.fs), keys(s.t))
+    isempty(shortest.fs) && return ONEMONO
     powers = [Dict{Atom, Q}(m.fs) for m in keys(s.t)]
     fs = Pair{Atom, Q}[]
-    for (a, _) in first(keys(s.t)).fs
-        lo, hi = extrema(get(d, a, zero(Q)) for d in powers)
+    for (a, _) in shortest.fs
+        lo, hi = extrema(get(d, a, QZERO) for d in powers)
         lo > 0 ? push!(fs, a => lo) : hi < 0 && push!(fs, a => hi)
     end
     return Mono(fs)

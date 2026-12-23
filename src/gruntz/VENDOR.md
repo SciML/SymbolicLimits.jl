@@ -11,10 +11,11 @@ are applied on top:
 
 - [4c981bc](https://github.com/SymJ-jl/GruntzLimit.jl/commit/4c981bca4985a14457ad7a2ddd06e9bec282e292):
   `nameof(op)` is asserted to be a `Symbol`, so that operation names are inferred
-  and a package adding `Base` methods does not invalidate the limit code.
+  even where a `nameof` method has an imprecise return type.
 - [f26bb9f](https://github.com/SymJ-jl/GruntzLimit.jl/commit/f26bb9fd498bed6cdeba8befcd77621d1456a9d9):
-  an infinite limit in a direction of the complex plane other than `±∞` is a
-  `GruntzError` of kind `:complex_infinity` in place of `:fail`, with the same text.
+  a limit with an infinite real or imaginary part, and an imaginary part that does
+  not tend to 0, is a `GruntzError` of kind `:complex_infinity` in place of `:fail`,
+  with the same text.
 
 The other v1.10 and v1.11 changes add functions (polylogarithms of any order,
 the lower branch of `lambertw`, hypergeometric functions, `besselj` at `±∞`)
@@ -23,7 +24,9 @@ are not included.
 
 Leaf keys, of symbols and of constants, escape the characters that separate the
 parts of a key, and constants have keys of their own, so a leaf never shares a
-key with an expression or another kind of leaf that prints the same.
+key with an expression or another kind of leaf that prints the same. A constant's
+key is its printed name, with its type unless that is `Irrational`, so two constants
+of one type that print the same share a key.
 
 SymbolicLimits hosts the code in its internal `Gruntz` submodule and formats it
 with Runic. The submodule entry file omits the upstream introduction and

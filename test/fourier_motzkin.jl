@@ -3,6 +3,7 @@ using SymbolicLimits, Test
 const G = SymbolicLimits.Gruntz
 const Q = G.Q
 
+cheapest(rows) = G.cheapest_variable(rows, G.sign_counts(rows))
 row(k, strict = true; a...) = G.Ineq(Dict{String, Q}(String(u) => Q(t) for (u, t) in a), Q(k), strict)
 
 # 0 < a_i + h < 1 for 23 variables a_i, and h > 0, k > 0. With h < 0 added, eliminating h
@@ -26,7 +27,7 @@ end
         @test !G.feasible(pushfirst!(copy(rows), row(0; h = -1)))
         @test !G.feasible(push!(copy(rows), row(-1; k = -1, h = -1), row(0, false; k = 1)))
     end
-    @test G.cheapest_variable(strip_rows(IDS)) == "a1"
+    @test cheapest(strip_rows(IDS)) == "a1"
 end
 
 @testset "Constant rows" begin
@@ -43,7 +44,24 @@ end
 
 @testset "Row counts above typemax(Int32)" begin
     rows = [row(0; a = 1, h = s) for s in (1, -1) for _ in 1:50_000]
-    @test G.cheapest_variable(rows) == "a"
+    @test cheapest(rows) == "a"
+    # 32-bit counts, whose product overflows on every system unless it is widened
+    @test G.row_count(1, Int32(50_000), Int32(50_000)) == 2_500_000_001
+end
+
+@testset "Variables of one sign" begin
+    ones = [row(-i; Symbol(:u, i) => (-1)^i, :a => (-1)^(i ÷ 2)) for i in 1:40]
+    chain = [row(-1; Symbol(:v, i) => 1, Symbol(:v, i + 1) => -1) for i in 1:40]
+    for rows in (ones, chain, [ones; chain]), order in (identity, reverse)
+        contradiction = [row(0; a = 1, b = 1), row(0; a = -1, b = -1)]
+        for pick in (G.cheapest_variable, G.first_variable)
+            @test G.eliminate(order(rows), pick) === true
+            @test G.eliminate(order([rows; contradiction]), pick) === false
+            @test G.eliminate(order([rows; contradiction[1]]), pick) === true
+        end
+    end
+    # A coefficient of 0 does not count as a sign.
+    @test !G.feasible([row(0; a = 1, b = 0), row(0; a = -1), row(0; b = 1)])
 end
 
 @testset "Assumptions from the issue in both orders" begin

@@ -49,13 +49,19 @@ function eliminate(cs::Vector{Ineq}, pick)
         cs = drop_constant_rows(cs)
         cs === nothing && return false
         isempty(cs) && return true
-        v = pick(cs)
+        counts = sign_counts(cs)
+        if any(one_sided, values(counts))
+            # a large enough value of such a variable, of its sign, satisfies all its rows
+            filter!(c -> !any(((u, t),) -> !iszero(t) && one_sided(counts[u]), c.a), cs)
+            continue
+        end
+        v = pick(cs, counts)
         pos, neg, rest = Ineq[], Ineq[], Ineq[]
         for c in cs
             t = get(c.a, v, Q(0))
             iszero(t) ? push!(rest, c) : t > 0 ? push!(pos, c) : push!(neg, c)
         end
-        length(rest) + widemul(length(pos), length(neg)) > 500 && return nothing
+        row_count(length(rest), length(pos), length(neg)) > 500 && return nothing
         for p in pos, n in neg
             tp, tn = p.a[v], -n.a[v]
             a = Dict{String, Q}()
@@ -85,17 +91,26 @@ function drop_constant_rows(cs::Vector{Ineq})
     return out
 end
 
-first_variable(cs::Vector{Ineq}) = first(u for (u, t) in first(cs).a if !iszero(t))
+# The rows left after eliminating a variable with p positive and n negative rows, which are
+# replaced by p n rows. The product can exceed typemax(Int) on 32-bit systems.
+row_count(rest, p, n) = rest + widemul(p, n)
 
-# The variable whose elimination leaves the fewest rows (its p positive and n negative
-# rows are replaced by p n rows), the least by name among those
-function cheapest_variable(cs::Vector{Ineq})
+first_variable(cs::Vector{Ineq}, _) = first(u for (u, t) in first(cs).a if !iszero(t))
+
+# The variable whose elimination leaves the fewest rows, the least by name among those
+function cheapest_variable(_, counts)
+    growth((u, (p, n))) = (row_count(-p - n, p, n), u)
+    return first(argmin(growth, counts))
+end
+
+# The numbers of rows in which each variable has a positive and a negative coefficient
+function sign_counts(cs::Vector{Ineq})
     counts = Dict{String, Tuple{Int, Int}}()
     for c in cs, (u, t) in c.a
         iszero(t) && continue
         p, n = get(counts, u, (0, 0))
         counts[u] = t > 0 ? (p + 1, n) : (p, n + 1)
     end
-    growth((u, (p, n))) = (widemul(p, n) - p - n, u)
-    return first(argmin(growth, counts))
+    return counts
 end
+one_sided((p, n)) = iszero(p) || iszero(n)

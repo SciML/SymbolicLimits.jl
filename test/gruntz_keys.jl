@@ -23,6 +23,31 @@ using Test
     @test length(Set((Gruntz.Ex(q, product_sum), Gruntz.Ex(q, leaf_sum)))) == 2
 end
 
+@testset "Terms grouped by variable factors" begin
+    x, w, a, b = Gruntz.leafatom.((:x, :w, :a, :b))
+    s = Gruntz.from_term(:(a * x^2 + b * x^2 + 3 * x^2 + a * x * w + 2 * a + 5))
+    groups = Gruntz.group_terms(in((x, w)), s)
+    mono(ps...) = Gruntz.mono(Dict{Gruntz.Atom, Gruntz.Q}(ps...))
+    @test groups == Dict(
+        mono(x => 2) => Gruntz.from_term(:(a + b + 3)),
+        mono(x => 1, w => 1) => Gruntz.from_term(:a),
+        Gruntz.ONEMONO => Gruntz.from_term(:(2 * a + 5)),
+    )
+    # log(6) - log(2) - log(3) is 0, but its terms do not cancel by themselves.
+    zero_sum = Gruntz.from_term(:(log(30) - log(3) - log(10)))
+    xs, ws = Gruntz.atomS(x), Gruntz.atomS(w)
+    with_zero = Gruntz.addS(Gruntz.mulS(zero_sum, Gruntz.mulS(xs, xs)), Gruntz.from_term(:(a * x + b * x)))
+    Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), false, x) do
+        @test Gruntz.drop_zero_groups(with_zero, w, x) == Gruntz.from_term(:(a * x + b * x))
+        @test Gruntz.drop_zero_groups(s, w, x) === s
+    end
+    Gruntz.with_context(Gruntz.Cond[], Dict{String, Gruntz.Sum}(), true, x) do
+        @test Gruntz.numzero(Gruntz.mulS(zero_sum, Gruntz.addS(xs, ws)), x)
+        @test !Gruntz.numzero(Gruntz.addS(Gruntz.mulS(zero_sum, xs), Gruntz.from_term(:(2 * x^2))), x)
+        @test_throws Gruntz.NeedSign Gruntz.numzero(Gruntz.from_term(:(a * x + b * x)), x)
+    end
+end
+
 @testset "Numeric signs and precision" begin
     log_two = Gruntz.funatom(:log, [Gruntz.constS(2)])
     log_three = Gruntz.funatom(:log, [Gruntz.constS(3)])
@@ -50,6 +75,9 @@ end
             end
             setrounding(BigFloat, RoundDown) do
                 @test Gruntz.constant_bounds(log_two) == log_two_down
+                # The endpoints do not depend on the rounding mode, so only a new pair shows
+                # that the cached one was not used.
+                @test Gruntz.constant_bounds(log_two) !== log_two_bounds
             end
             @test Gruntz.constant_bounds(log_two) === log_two_bounds
             @test precision(first(log_two_bounds)) == 256
