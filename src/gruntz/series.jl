@@ -943,16 +943,16 @@ end
 # The terms of `s` grouped by their factors that satisfy `isvar`: these factors => the sum
 # of the remaining ones, each with its coefficient.
 function group_terms(isvar, s::Sum)
-    groups = Dict{Mono, Sum}()
+    groups = Dict{Mono, Dict{Mono, Q}}()
     for (m, c) in s.t
         vars, rest = Pair{Atom, Q}[], Pair{Atom, Q}[]
         for p in m.fs
             push!(isvar(p.first) ? vars : rest, p)
         end
-        g = get!(() -> Sum(Dict{Mono, Q}()), groups, Mono(vars))
-        g.t[Mono(rest)] = c          # the terms of a group differ in their remaining factors
+        g = get!(() -> Dict{Mono, Q}(), groups, Mono(vars))
+        g[Mono(rest)] = c            # the terms of a group differ in their remaining factors
     end
-    return groups
+    return Dict{Mono, Sum}(k => Sum(g) for (k, g) in groups)
 end
 
 # When splitting into cases, an expression in x is zero if every group of terms

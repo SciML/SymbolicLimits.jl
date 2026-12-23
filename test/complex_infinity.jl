@@ -20,6 +20,9 @@ end
     # atan of an argument that tends to i
     @test kind(:(atan(im + 1 / x)), :x) === :complex_infinity
     @test kind(:(log(x)), :x, 0; dir = :-) === :complex_infinity
+    @test kind(:(x + im), :x) === :complex_infinity
+    @test G.gruntz_limit(:(x + im / x), :x, Inf) == Inf
+    @test kind(:(x + im * sin(x)), :x) === :nolimit
 end
 
 @testset "Pole of atan in a series" begin

@@ -5,6 +5,10 @@
 # <env> has the measured package, SymbolicUtils, SpecialFunctions and BenchmarkTools. For
 # each case the output file gets its number, the time in ms (the minimum of up to 35 samples
 # in one second, after a first call) and the result or error.
+#
+# The expressions are evaluated as Julia code, as for the published times, so exp(1) in case
+# 67, π/4 in case 92 and π/2 in case 93 are `Float64` numbers. `limit` reads these exactly,
+# and its results there are not those at the exact constants.
 using BenchmarkTools, DelimitedFiles, SpecialFunctions, SymbolicUtils
 
 const PACKAGE = Symbol(get(ARGS, 1, "SymbolicLimits"))

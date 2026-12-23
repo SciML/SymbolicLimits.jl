@@ -26,7 +26,9 @@ end
 @testset "Terms grouped by variable factors" begin
     x, w, a, b = Gruntz.leafatom.((:x, :w, :a, :b))
     s = Gruntz.from_term(:(a * x^2 + b * x^2 + 3 * x^2 + a * x * w + 2 * a + 5))
+    original = copy(s.t)
     groups = Gruntz.group_terms(in((x, w)), s)
+    @test s.t == original
     mono(ps...) = Gruntz.mono(Dict{Gruntz.Atom, Gruntz.Q}(ps...))
     @test groups == Dict(
         mono(x => 2) => Gruntz.from_term(:(a + b + 3)),

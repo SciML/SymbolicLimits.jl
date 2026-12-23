@@ -3,7 +3,6 @@ using SymbolicLimits, Test
 const G = SymbolicLimits.Gruntz
 const Q = G.Q
 
-cheapest(rows) = G.cheapest_variable(rows, G.sign_counts(rows))
 row(k, strict = true; a...) = G.Ineq(Dict{String, Q}(String(u) => Q(t) for (u, t) in a), Q(k), strict)
 
 # 0 < a_i + h < 1 for 23 variables a_i, and h > 0, k > 0. With h < 0 added, eliminating h
@@ -27,7 +26,7 @@ end
         @test !G.feasible(pushfirst!(copy(rows), row(0; h = -1)))
         @test !G.feasible(push!(copy(rows), row(-1; k = -1, h = -1), row(0, false; k = 1)))
     end
-    @test cheapest(strip_rows(IDS)) == "a1"
+    @test G.cheapest_variable(strip_rows(IDS)) == "a1"
 end
 
 @testset "Constant rows" begin
@@ -44,24 +43,57 @@ end
 
 @testset "Row counts above typemax(Int32)" begin
     rows = [row(0; a = 1, h = s) for s in (1, -1) for _ in 1:50_000]
-    @test cheapest(rows) == "a"
+    @test G.cheapest_variable(rows) == "a"
     # 32-bit counts, whose product overflows on every system unless it is widened
     @test G.row_count(1, Int32(50_000), Int32(50_000)) == 2_500_000_001
 end
 
 @testset "Variables of one sign" begin
-    ones = [row(-i; Symbol(:u, i) => (-1)^i, :a => (-1)^(i ÷ 2)) for i in 1:40]
-    chain = [row(-1; Symbol(:v, i) => 1, Symbol(:v, i + 1) => -1) for i in 1:40]
-    for rows in (ones, chain, [ones; chain]), order in (identity, reverse)
-        contradiction = [row(0; a = 1, b = 1), row(0; a = -1, b = -1)]
-        for pick in (G.cheapest_variable, G.first_variable)
-            @test G.eliminate(order(rows), pick) === true
-            @test G.eliminate(order([rows; contradiction]), pick) === false
-            @test G.eliminate(order([rows; contradiction[1]]), pick) === true
-        end
+    # Only the two ends of a chain have one sign, and dropping them exposes the next two.
+    # Built without `row`, which compiles for each new name.
+    ineq(k, a...) = G.Ineq(Dict{String, Q}(a...), Q(k), true)
+    chain = [ineq(-1, "v$i" => 1, "v$(i + 1)" => -1) for i in 1:600]
+    single = [ineq(-i, "u$i" => (-1)^i) for i in 1:600]
+    contradiction = [row(0; a = 1, b = 1), row(0, false; a = -1, b = -1)]
+    for rows in (chain, single, [chain; single]), order in (identity, reverse)
+        @test isempty(G.drop_one_sided(order(rows)))
+        # These have more rows than the limit, so the contradiction shows only without them.
+        all_rows = order([rows; contradiction])
+        before = deepcopy(all_rows)
+        @test length(G.drop_one_sided(all_rows)) == 2
+        @test !G.feasible(all_rows)
+        @test all(((c, d),) -> c.a == d.a && c.k == d.k, zip(all_rows, before))
+        @test G.feasible(order([rows; contradiction[1]]))
     end
     # A coefficient of 0 does not count as a sign.
     @test !G.feasible([row(0; a = 1, b = 0), row(0; a = -1), row(0; b = 1)])
+end
+
+# In both systems the first row has a variable of one sign, u. Without that row both orders
+# grow too large; with it, the order of the rows shows that the sum is positive.
+@testset "Order of the rows with a variable of one sign" begin
+    coeffs = [
+        (0, 1, 0, 0, 1, 1), (1, 1, 0, 0, 0, 1), (0, 0, 1, -1, 0, 0), (0, 1, 0, 1, 0, 0),
+        (-1, 1, -1, -1, 0, 11), (-2, -1, -1, -1, 0, 12), (1, 1, -1, -1, 0, 13),
+        (-2, -2, 1, 1, 0, 14), (-1, -2, 1, -1, 0, 15), (-1, 2, 1, -2, 0, 16),
+        (1, -1, -2, -1, 0, 17), (1, 2, 2, 1, 0, 18),
+    ]
+    names = (:a27, :b14, :c43, :d37, :u42)
+    # b14 + c43 is the sum of rows 3 and 4.
+    signs = map(coeffs) do r
+        Expr(:call, :+, r[end], (:($c * $n) for (c, n) in zip(r, names) if c != 0)...) => :positive
+    end
+    @test G.gruntz_limit(:((b14 + c43) * x), :x, Inf; signs) == Inf
+
+    signs = Pair{Any, Symbol}[:(p + q + u) => :positive]
+    for (ex, ks) in (
+            :d => 1:7, :(-d) => 1:6, :(d + e) => 1:19, :(d - e) => 1:10, :(-d - e) => 1:9,
+            :(p + q) => 0:19, :(-p - q) => 1:19,
+        )
+        append!(signs, [:($ex + $k) => :positive for k in ks])
+    end
+    @test G.gruntz_limit(:((p + q) * x), :x, Inf; signs) == Inf
+    @test only(G.gruntz_cases(:((p + q) * x), :x, Inf; signs)).second == Inf
 end
 
 @testset "Assumptions from the issue in both orders" begin

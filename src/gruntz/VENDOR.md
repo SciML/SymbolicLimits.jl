@@ -13,9 +13,9 @@ are applied on top:
   `nameof(op)` is asserted to be a `Symbol`, so that operation names are inferred
   even where a `nameof` method has an imprecise return type.
 - [f26bb9f](https://github.com/SymJ-jl/GruntzLimit.jl/commit/f26bb9fd498bed6cdeba8befcd77621d1456a9d9):
-  a limit with an infinite real or imaginary part, and an imaginary part that does
-  not tend to 0, is a `GruntzError` of kind `:complex_infinity` in place of `:fail`,
-  with the same text.
+  where the real or imaginary part tends to an infinity and the limit of the
+  imaginary part is infinite or nonzero, the `GruntzError` is of kind
+  `:complex_infinity` in place of `:fail`, with the same text.
 
 The other v1.10 and v1.11 changes add functions (polylogarithms of any order,
 the lower branch of `lambertw`, hypergeometric functions, `besselj` at `±∞`)

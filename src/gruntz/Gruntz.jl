@@ -41,8 +41,8 @@ parameter cannot be decided).
 
 `kind` is `:nolimit` when the limit is known not to exist, `:undefined` when the
 expression is not defined (e.g. `log` of a negative number), `:complex_infinity` when
-its real or imaginary part is infinite and the imaginary part does not tend to 0
-(`cosint(x)` at `0⁻`, which is `-∞ + iπ`), `:sign` when the limit
+its real or imaginary part tends to an infinity and the limit of the imaginary part is
+infinite or nonzero (`cosint(x)` at `0⁻`, which is `-∞ + iπ`), `:sign` when the limit
 depends on the sign of a constant with a parameter that cannot be decided (give it with
 `signs`, or use [`gruntz_cases`](@ref)), and `:fail` otherwise.
 """
