@@ -92,7 +92,9 @@ end
 # replaced by p n rows. The product can exceed typemax(Int) on 32-bit systems.
 row_count(rest, p, n) = rest + widemul(p, n)
 
-first_variable(cs::Vector{Ineq}) = first(u for (u, t) in first(cs).a if !iszero(t))
+# The least variable by name in the first row. The order of a Dict differs between Julia
+# versions, so it must not decide which systems grow too large.
+first_variable(cs::Vector{Ineq}) = minimum(u for (u, t) in first(cs).a if !iszero(t))
 
 # The variable whose elimination leaves the fewest rows, the least by name among those
 function cheapest_variable(cs::Vector{Ineq})

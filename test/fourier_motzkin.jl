@@ -96,6 +96,13 @@ end
     @test only(G.gruntz_cases(:((p + q) * x), :x, Inf; signs)).second == Inf
 end
 
+# The choice does not follow the order of the Dict, which depends on the Julia version.
+@testset "First variable of a row" begin
+    a = Dict{String, Q}("v$i" => 1 for i in 10:40)
+    a["a"] = 0
+    @test G.first_variable([G.Ineq(a, Q(0), true)]) == "v10"
+end
+
 @testset "Assumptions from the issue in both orders" begin
     for ids in (IDS, reverse(IDS))
         signs = Pair{Any, Symbol}[:h => :positive, :k => :positive]
