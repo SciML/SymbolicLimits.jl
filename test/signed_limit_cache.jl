@@ -22,7 +22,7 @@ end
         )
         with_cache() do xa, _, cache
             e = G.from_term(expr)
-            key = (G.skey(e), xa.key)
+            key = (e, xa.key)
             @test isempty(cache)
             value = G.limitinf(e, xa)
             @test G.ratconst(value) == expected
@@ -41,7 +41,7 @@ end
         for (var, remaining) in ((xa, y), (ya, x), (xa, y), (ya, x))
             value = G.limitinf(e, var)
             @test G.skey(value) == G.skey(G.from_term(exp(-remaining)))
-            @test cache[(G.skey(e), var.key)] === value
+            @test cache[(e, var.key)] === value
         end
         @test !G.lim_equal(G.limitinf(e, xa), G.limitinf(e, ya))
     end
@@ -90,7 +90,7 @@ end
                 value = G.limitinf(e, xa)
                 @test value isa G.Infinity ? G.signof(value) * Inf == expected : G.ratconst(value) == expected
                 @test G.sgn(e, xa) == direction
-                @test cache[(G.skey(e), xa.key)] === value
+                @test cache[(e, xa.key)] === value
             end
         end
     end
@@ -106,11 +106,11 @@ end
         for _ in 1:2
             value = G.limitinf(growing, xa)
             @test G.signof(value) == 1
-            @test cache[(G.skey(growing), xa.key)] === value
+            @test cache[(growing, xa.key)] === value
             for arg in (oscillating, sin(x))
                 e = G.from_term(arg)
                 @test_throws G.GruntzError G.limitinf(e, xa)
-                @test !haskey(cache, (G.skey(e), xa.key))
+                @test !haskey(cache, (e, xa.key))
             end
         end
     end

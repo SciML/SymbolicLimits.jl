@@ -32,7 +32,7 @@ function limitinf(e::Sum, x::Atom)::Union{Sum, Infinity}
     hasleaf(e, x.key) || return e
     cache = CONTEXT[].limit_cache
     cache === nothing && return _limitinf(e, x)
-    k = (skey(e), x.key)
+    k = (e, x.key)
     r = get(cache, k, nothing)
     r === nothing || return r::Union{Sum, Infinity}
     r = _limitinf(e, x)
@@ -61,7 +61,7 @@ function _limitinf(e::Sum, x::Atom)::Union{Sum, Infinity}
             s == 0 && throw(GruntzError("could not determine the sign of the leading coefficient"))
             Infinity(s)
         else
-            skey(c0) == skey(e) &&
+            c0 == e &&
                 throw(GruntzError("no progress: leading coefficient equals the expression"))
             limitinf(c0, x)
         end
