@@ -26,9 +26,9 @@ The `limit` function is the whole of the public API of this package.
 
 `limit(expr, var, h[, side::Symbol])`
 
-Compute the limit of `expr` as `var` approaches `h` and return `(limit, assumptions)`. The returned result is correct
-if the assumptions all hold. The assumptions are conditions on free parameters, such as `b != 0` for the limit `a/b`
-of `sin(a*x)/sin(b*x)` at zero.
+Compute the limit of `expr` as `var` approaches `h`. For a symbolic expression the result is `(limit, assumptions)`.
+A plain numeric input is returned unchanged. The returned result is correct if the assumptions all hold. The
+assumptions are conditions on free parameters, such as `b != 0` for the limit `a/b` of `sin(a*x)/sin(b*x)` at zero.
 
 `h` is `Inf`, `-Inf`, a finite number, or a symbolic expression that does not contain `var`. `side` indicates the
 direction from which `var` approaches `h`. It may be one of `:left`, `:right`, or `:both`. If `side` is `:both` and
@@ -41,8 +41,12 @@ the two sides do not align, an `ArgumentError` is thrown. Side defaults to `:bot
 rationals, so rational limits come back as exact `Rational` values (`3//2`, not `1.5`), and closed limits can be
 symbolic expressions (`(-1//2)*exp(1)`, `log(2)`) rather than plain floating-point numbers.
 
-When the returned `value` is already a plain number (`Int`, `Rational`, or `Float64`), convert it with `Float64(value)`
-or `float(value)`:
+When the input expression is already a plain number, `limit` returns that number rather than a `(value, assumptions)`
+tuple: `limit(1.5, x, Inf)` returns `1.5`.
+
+When the returned `value` is already a real plain number (`Int`, `Rational`, or a floating-point value), convert it
+with `Float64(value)` when a `Float64` is required. `float(value)` selects a floating-point type from the input:
+`float` of a `Rational{Int}` is a `Float64`, while `float` of a `Rational{BigInt}` is a `BigFloat`.
 
 ```julia
 using SymbolicLimits, SymbolicUtils
@@ -51,23 +55,42 @@ value, conditions = limit(1.5 * x / (x + 1), x, Inf)
 @assert value === 3 // 2
 @assert Float64(value) === 1.5
 @assert float(value) === 1.5
+big_value, _ = limit(big"0.1" * x / (x + 1), x, Inf)
+@assert big_value isa Rational{BigInt}
+@assert float(big_value) isa BigFloat
+@assert Float64(big_value) === 0.1
+```
+
+When the returned `value` is complex, `Float64(value)` throws `InexactError`. Convert a double-precision complex
+result with `ComplexF64`:
+
+```julia
+using SymbolicLimits, SymbolicUtils
+@syms x::Real
+value, conditions = limit((1 + im) * x / (x + 1), x, Inf)
+@assert value === 1 + 1im
+@assert ComplexF64(value) === 1.0 + 1.0im
 ```
 
 When `value` is a symbolic expression, calling `Float64(value)` or `float(value)` directly raises a `MethodError`.
-Evaluate and unwrap closed terms first with `SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true)))`,
-then convert to `Float64`. That single call works uniformly for all closed results (rationals, integers, irrationals,
-and symbolic terms):
+Fold closed terms with `SymbolicUtils.evaluate`, unwrap the result with `SymbolicUtils.unwrap_const`, then convert.
+Folding uses ordinary floating-point arithmetic, so a closed term can round: `limit(log(1 + exp(x)), x, -40)[1]`
+folds to `0.0`, while the value is about `4.24835e-18`. Convert a real folded result to `Float64` and a complex
+folded result to `ComplexF64`. The fold-and-unwrap call works for closed results that are rationals, integers,
+irrationals, or symbolic terms:
 
 ```julia
 using SymbolicLimits, SymbolicUtils
 @syms x::Real
 value, conditions = limit(-exp(x) / 2, x, 1)
-number = Float64(SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true))))
+number = Float64(SymbolicUtils.unwrap_const(SymbolicUtils.evaluate(value)))
 @assert number === -exp(1.0) / 2
+under_val, _ = limit(log(1 + exp(x)), x, -40)
+@assert SymbolicUtils.unwrap_const(SymbolicUtils.evaluate(under_val)) === 0.0
 ```
 
-For parameterized results, check `conditions` and substitute parameter values through the `Dict` passed to
-`SymbolicUtils.substitute` before unwrapping and converting to `Float64`.
+For parameterized results, check `conditions` and substitute parameter values with `SymbolicUtils.substitute` before
+evaluating, unwrapping and converting.
 
 ## Demo
 
