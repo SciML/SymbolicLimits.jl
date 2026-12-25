@@ -27,18 +27,24 @@ Compute the symbolic limit of `expr` as `var` approaches `h` with Gruntz's algor
 
 # Returns
 
-A tuple `(value, assumptions)`, where `value` is the computed limit and `assumptions` is a
-`Set` of symbolic conditions on the free parameters of `expr` and `h`. The returned result
-is correct if the assumptions all hold. For example, the limit of `sin(a*x)/sin(b*x)` at
-zero is `a/b` under the assumption `b != 0`. Assumptions can also restrict the real domain
-of the input, even when the limit value is constant.
+For a `SymbolicUtils` expression, a tuple `(value, assumptions)`, where `value` is the
+computed limit and `assumptions` is a `Set` of symbolic conditions on the free parameters
+of `expr` and `h`. The returned result is correct if the assumptions all hold. For example,
+the limit of `sin(a*x)/sin(b*x)` at zero is `a/b` under the assumption `b != 0`. Assumptions
+can also restrict the real domain of the input, even when the limit value is constant.
+
+For a plain scalar input, `limit` returns that scalar. For example, `limit(1.5, x, Inf)`
+returns `1.5`.
 
 Results are exact and symbolic. Floating-point inputs are read as exact rationals, so
 `limit(1.5 * x / (x + 1), x, Inf)[1]` returns `3//2`, and closed limits can be symbolic
-terms such as `log(2)` or `(-1//2)*exp(1)`. Exact numeric results convert to `Float64` with
-`Float64(value)` or `float(value)`, while symbolic terms require folding first; any closed
-result converts to `Float64` via
-`Float64(SymbolicUtils.unwrap_const(SymbolicUtils.substitute(value, Dict(); fold = Val(true))))`.
+terms such as `log(2)` or `(-1//2)*exp(1)`. A real numeric result converts to `Float64`
+with `Float64(value)`. `float(value)` selects a floating-point type from the input, so a
+`Rational{BigInt}` becomes a `BigFloat`. A complex result converts with `ComplexF64`;
+`Float64` throws `InexactError`. Symbolic terms require folding first with
+`SymbolicUtils.unwrap_const(SymbolicUtils.evaluate(value))`. Folding uses ordinary
+floating-point arithmetic, so a closed term can round. Convert a real folded result to
+`Float64` and a complex folded result to `ComplexF64`.
 
 # Throws
 
