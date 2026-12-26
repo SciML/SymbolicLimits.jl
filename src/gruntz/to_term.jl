@@ -159,7 +159,6 @@ struct Builder
     lift::Any
     ops::Dict{Symbol, Any}
 end
-Builder(build, lift) = Builder(build, lift, Dict{Symbol, Any}())
 mk(bd::Builder, name::Symbol, args) = bd.build(get(() -> OPS[name], bd.ops, name), args...)
 
 # A placeholder for the Lambert W function, named so that `Expr` results print it: results
