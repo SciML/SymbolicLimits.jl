@@ -1,5 +1,5 @@
 import SymbolicLimits: SymbolicLimits, limit
-using SymbolicUtils: @syms, BasicSymbolic, arguments, iscall, operation, term, unwrap_const
+using SymbolicUtils: @syms, BasicSymbolic, arguments, evaluate, iscall, operation, term, unwrap_const
 using TermInterface: maketerm
 import SpecialFunctions as SF
 using SpecialFunctions: erf, sinint
@@ -101,7 +101,7 @@ end
     for p in (0.0001, 0.1)
         power, assumptions = limit(x^p, x, 2, :right)
         @test isempty(assumptions)
-        @test Float64(power) == 2.0^p
+        @test Float64(unwrap_const(evaluate(power))) == 2.0^p
     end
 end
 
