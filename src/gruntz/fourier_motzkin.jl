@@ -76,7 +76,6 @@ function eliminate(cs::Vector{Ineq}, pick)
         end
         cs = rest
     end
-    return
 end
 
 # The rows that involve a variable, or nothing when a row without one is violated
